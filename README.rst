@@ -11,8 +11,8 @@ Download
 
 The app and a zip of the command-line tools are on the
 `releases page <https://github.com/adpys24-code/f3-windows/releases>`__, with
-checksums in :code:`SHA256SUMS.txt`.  They aren't signed yet, so Windows
-SmartScreen may warn the first time.
+checksums in :code:`SHA256SUMS.txt`.  Windows SmartScreen may warn the first
+time you run them.
 
 Using the app
 -------------

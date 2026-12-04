@@ -81,4 +81,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "F3 for Windows $version" \
-            --notes "f3-windows-${version}-x64.exe is the app: pick a drive and an action, and it shows the progress and the results. It asks for administrator rights when it starts. f3-windows-tools-${version}-x64.zip holds the six command-line programs. SHA256SUMS.txt lists the checksums. The files aren't signed yet, so Windows SmartScreen may warn the first time."
+            --notes "f3-windows-${version}-x64.exe is the app: pick a drive and an action, and it shows the progress and the results. It asks for administrator rights when it starts. f3-windows-tools-${version}-x64.zip holds the six command-line programs. SHA256SUMS.txt lists the checksums. Windows SmartScreen may warn the first time you run them."
