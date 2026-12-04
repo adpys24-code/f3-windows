@@ -14,20 +14,31 @@ probe() {
 	rc=$?
 }
 
-# probe_stopped REAL FAKE WRAP N: probe, asking to stop after write N. The
-# probe picks its blocks at random (seeded with the time), so a short run
-# can end before write N and never see the stop: run it again, up to 5
-# times.
-probe_stopped() {
-	tries=0
+# probe_cut OPTION REAL FAKE WRAP N: probe with OPTION=N, a fault after
+# write N. How many writes a probe makes depends on its random blocks
+# (seeded with the time) and on the machine, as faster writes come in
+# larger chunks; so while the probe finishes before write N, run it again
+# with N halved, down to write 1.
+probe_cut() {
+	opt=$1 n=$5
 	while :; do
-		probe "$1" "$2" "$3" --debug-stop-after="$4"
-		tries=$((tries + 1))
-		if [ "$rc" -eq 130 ] || [ "$tries" -ge 5 ] ||
-				! out_has "$T/probe.txt" '^@f3 result '; then
+		probe "$2" "$3" "$4" "$opt=$n"
+		if [ "$n" -le 1 ] || ! out_has "$T/probe.txt" '^@f3 result '
+		then
 			break
 		fi
+		n=$((n / 2))
 	done
+}
+
+# probe_stopped REAL FAKE WRAP N: probe, asking to stop after write N.
+probe_stopped() {
+	probe_cut --debug-stop-after "$@"
+}
+
+# probe_gone REAL FAKE WRAP N: probe, with the drive gone after write N.
+probe_gone() {
+	probe_cut --debug-fail-after "$@"
 }
 
 # restored DESC: every block of the real area reads back as before.
@@ -83,7 +94,7 @@ if have f3probe; then
 			"$T/probe.txt" '^Still putting blocks back; please wait\.$'
 		restored "$name, stop in restore"
 
-		probe "$real" "$fake" "$wrap" --debug-fail-after=50
+		probe_gone "$real" "$fake" "$wrap" 50
 		check "$name, drive gone: exits 1" test "$rc" -eq 1
 		check "$name, drive gone: sends device-gone" out_has \
 			"$T/probe.txt" '^@f3 error cause=device-gone '
