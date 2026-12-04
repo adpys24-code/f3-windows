@@ -1,0 +1,10 @@
+/* Resources of the app. With F3_TEST_MANIFEST, they make
+ * f3-windows-test.exe, which runs without asking for admin.
+ */
+
+/* 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 = RT_MANIFEST */
+#ifdef F3_TEST_MANIFEST
+1 24 "test.manifest"
+#else
+1 24 "app.manifest"
+#endif

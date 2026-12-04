@@ -1,0 +1,26 @@
+@f3 start tool=f3probe version=10.0
+F3 probe 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+WARNING: Probing normally takes from a few seconds to 15 minutes, but
+         it can take longer. Please be patient.
+
+@f3 step id=cache index=1 count=4
+@f3 step id=module index=2 count=4
+@f3 step id=sampling index=3 count=4
+@f3 step id=restore index=4 count=4
+Probe finished, putting blocks back... Done
+
+Good news: The device `\\.\PhysicalDrive7' is the real thing
+
+Device geometry:
+	         *Usable* size: 15.23 GiB (31948800 blocks)
+	        Announced size: 15.23 GiB (31948800 blocks)
+	                Module: 16.00 GiB (2^34 Bytes)
+	Approximate cache size: 0.00 Bytes (0 blocks)
+	   Physical block size: 512.00 Bytes (2^9 Bytes)
+
+Probe time: 1:33:00
+@f3 result verdict=good usable=16357785600 announced=16357785600 module=17179869184 cache=0 block=512 ms=5580000 unrestored=0
+@f3 end code=0

@@ -1,0 +1,15 @@
+@f3 start tool=f3probe version=10.0
+F3 probe 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+WARNING: Probing normally takes from a few seconds to 15 minutes, but
+         it can take longer. Please be patient.
+
+@f3 step id=cache index=1 count=4
+Stopped by user.
+@f3 step id=restore index=4 count=4
+Putting blocks back... Done
+Every overwritten block was put back.
+@f3 stopped unrestored=0
+@f3 end code=130

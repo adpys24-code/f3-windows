@@ -137,6 +137,11 @@ ifeq ($(MINGW), yes)
 TEST_PROGS += $(BUILD_DIR)/tests/test_replug
 endif
 
+# The app and its tests, on MinGW.
+ifeq ($(MINGW), yes)
+include $(SRC_DIR)/gui/gui.mk
+endif
+
 $(BUILD_DIR)/tests/%.o: $(TEST_DIR)/%.c | $(BUILD_DIR)/tests
 	$(CC) $(CFLAGS) -I$(SRC_DIR) -c $< -o $@
 
@@ -161,9 +166,10 @@ $(BUILD_DIR)/tests/test_replug: $(BUILD_DIR)/tests/test_replug.o $(BUILD_DIR)/wi
 $(BUILD_DIR)/tests/stop_stdin: $(BUILD_DIR)/tests/stop_stdin.o $(MR_OBJS) $(BUILD_DIR)/libutils.o $(COMPAT_OBJS)
 	$(CC) -o $@ $^ $(LDFLAGS) -lm $(THREAD_LIBS)
 
-check: all $(TEST_PROGS) $(TEST_HELPERS)
-	@for t in $(TEST_PROGS); do echo "== $$t"; $$t || exit 1; done
+check: all $(TEST_PROGS) $(TEST_HELPERS) $(GUI_TEST_PROGS)
+	@for t in $(TEST_PROGS) $(GUI_TEST_PROGS); do echo "== $$t"; $$t || exit 1; done
 	@echo "== tests/cli.sh"; BUILD_DIR=$(BUILD_DIR) sh $(TEST_DIR)/cli.sh
+	@for s in $(GUI_TEST_SCRIPTS); do echo "== $$s"; BUILD_DIR=$(BUILD_DIR) sh $$s || exit 1; done
 
 -include $(BUILD_DIR)/*.d $(BUILD_DIR)/win/*.d $(BUILD_DIR)/tests/*.d
 

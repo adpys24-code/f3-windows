@@ -1,0 +1,17 @@
+# DLLs that ship with Windows 10 and 11, which f3-windows.exe may import.
+# One name or glob per line, matched without case.
+kernel32.dll
+user32.dll
+gdi32.dll
+advapi32.dll
+comctl32.dll
+comdlg32.dll
+shell32.dll
+ole32.dll
+oleaut32.dll
+dwmapi.dll
+uxtheme.dll
+setupapi.dll
+cfgmgr32.dll
+# The Universal C Runtime.
+api-ms-win-crt-*.dll

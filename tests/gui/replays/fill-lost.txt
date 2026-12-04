@@ -1,0 +1,330 @@
+@f3 start tool=f3write version=10.0
+F3 write 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+Free space: 1.00 GB
+@f3 step id=write index=1 count=1
+Creating file 1.h2w ... 
+@f3 sample dir=write t0=0 t1=1000 bytes=10930490
+@f3 sample dir=write t0=1000 t1=2000 bytes=10385903
+@f3 sample dir=write t0=2000 t1=3000 bytes=11960271
+@f3 sample dir=write t0=3000 t1=4000 bytes=10139043
+@f3 sample dir=write t0=4000 t1=5000 bytes=11598063
+@f3 progress done=55013770 total=1073741824 unit=bytes rate=11002754 eta=92
+@f3 sample dir=write t0=5000 t1=6000 bytes=11062261
+@f3 sample dir=write t0=6000 t1=7000 bytes=10093592
+@f3 sample dir=write t0=7000 t1=8000 bytes=11508509
+@f3 sample dir=write t0=8000 t1=9000 bytes=10029043
+@f3 sample dir=write t0=9000 t1=10000 bytes=11276203
+@f3 progress done=108983378 total=1073741824 unit=bytes rate=10898337 eta=88
+@f3 sample dir=write t0=10000 t1=11000 bytes=4604963
+@f3 sample dir=write t0=11000 t1=12000 bytes=4634810
+@f3 sample dir=write t0=12000 t1=13000 bytes=5112486
+@f3 sample dir=write t0=13000 t1=14000 bytes=5688225
+@f3 sample dir=write t0=14000 t1=15000 bytes=4682160
+@f3 progress done=133706022 total=1073741824 unit=bytes rate=8913734 eta=105
+@f3 sample dir=write t0=15000 t1=16000 bytes=4824454
+@f3 sample dir=write t0=16000 t1=17000 bytes=5402856
+@f3 sample dir=write t0=17000 t1=18000 bytes=5861171
+@f3 sample dir=write t0=18000 t1=19000 bytes=5330834
+@f3 sample dir=write t0=19000 t1=20000 bytes=5072649
+@f3 progress done=160197986 total=1073741824 unit=bytes rate=8009899 eta=114
+@f3 sample dir=write t0=20000 t1=21000 bytes=5902021
+@f3 sample dir=write t0=21000 t1=22000 bytes=4571659
+@f3 sample dir=write t0=22000 t1=23000 bytes=5733468
+@f3 sample dir=write t0=23000 t1=24000 bytes=4919430
+@f3 sample dir=write t0=24000 t1=25000 bytes=4711429
+@f3 progress done=186035993 total=1073741824 unit=bytes rate=7441439 eta=119
+@f3 sample dir=write t0=25000 t1=26000 bytes=4673560
+@f3 sample dir=write t0=26000 t1=27000 bytes=4946437
+@f3 sample dir=write t0=27000 t1=28000 bytes=5672876
+@f3 sample dir=write t0=28000 t1=29000 bytes=4763619
+@f3 sample dir=write t0=29000 t1=30000 bytes=5337269
+@f3 progress done=211429754 total=1073741824 unit=bytes rate=7047658 eta=122
+@f3 sample dir=write t0=30000 t1=31000 bytes=5419285
+@f3 sample dir=write t0=31000 t1=32000 bytes=5037900
+@f3 sample dir=write t0=32000 t1=33000 bytes=5288822
+@f3 sample dir=write t0=33000 t1=34000 bytes=4594851
+@f3 sample dir=write t0=34000 t1=35000 bytes=4590289
+@f3 progress done=236360901 total=1073741824 unit=bytes rate=6753168 eta=123
+@f3 sample dir=write t0=35000 t1=36000 bytes=4799726
+@f3 sample dir=write t0=36000 t1=37000 bytes=5478652
+@f3 sample dir=write t0=37000 t1=38000 bytes=5116884
+@f3 sample dir=write t0=38000 t1=39000 bytes=4954544
+@f3 sample dir=write t0=39000 t1=40000 bytes=5342939
+@f3 progress done=262053646 total=1073741824 unit=bytes rate=6551341 eta=123
+@f3 sample dir=write t0=40000 t1=41000 bytes=5153506
+@f3 sample dir=write t0=41000 t1=42000 bytes=4933966
+@f3 sample dir=write t0=42000 t1=43000 bytes=5641757
+@f3 sample dir=write t0=43000 t1=44000 bytes=5505261
+@f3 sample dir=write t0=44000 t1=45000 bytes=4854302
+@f3 progress done=288142438 total=1073741824 unit=bytes rate=6403165 eta=122
+@f3 sample dir=write t0=45000 t1=46000 bytes=5327000
+@f3 sample dir=write t0=46000 t1=47000 bytes=5256556
+@f3 sample dir=write t0=47000 t1=48000 bytes=5757321
+@f3 sample dir=write t0=48000 t1=49000 bytes=5548836
+@f3 sample dir=write t0=49000 t1=50000 bytes=4917038
+@f3 progress done=314949189 total=1073741824 unit=bytes rate=6298983 eta=120
+@f3 sample dir=write t0=50000 t1=51000 bytes=5907630
+@f3 sample dir=write t0=51000 t1=52000 bytes=4673952
+@f3 sample dir=write t0=52000 t1=53000 bytes=5103333
+@f3 sample dir=write t0=53000 t1=54000 bytes=5588468
+@f3 sample dir=write t0=54000 t1=55000 bytes=4722489
+@f3 progress done=340945061 total=1073741824 unit=bytes rate=6199001 eta=118
+@f3 sample dir=write t0=55000 t1=56000 bytes=5204706
+@f3 sample dir=write t0=56000 t1=57000 bytes=4561105
+@f3 sample dir=write t0=57000 t1=58000 bytes=5461216
+@f3 sample dir=write t0=58000 t1=59000 bytes=5599100
+@f3 sample dir=write t0=59000 t1=60000 bytes=5325000
+@f3 progress done=367096188 total=1073741824 unit=bytes rate=6118269 eta=115
+@f3 sample dir=write t0=60000 t1=61000 bytes=5757808
+@f3 sample dir=write t0=61000 t1=62000 bytes=4953972
+@f3 sample dir=write t0=62000 t1=63000 bytes=5499967
+@f3 sample dir=write t0=63000 t1=64000 bytes=5355543
+@f3 sample dir=write t0=64000 t1=65000 bytes=5334830
+@f3 progress done=393998308 total=1073741824 unit=bytes rate=6061512 eta=112
+@f3 sample dir=write t0=65000 t1=66000 bytes=5157829
+@f3 sample dir=write t0=66000 t1=67000 bytes=5706993
+@f3 sample dir=write t0=67000 t1=68000 bytes=5856838
+@f3 sample dir=write t0=68000 t1=69000 bytes=5183434
+@f3 sample dir=write t0=69000 t1=70000 bytes=5455401
+@f3 progress done=421358803 total=1073741824 unit=bytes rate=6019411 eta=108
+@f3 sample dir=write t0=70000 t1=71000 bytes=4591817
+@f3 sample dir=write t0=71000 t1=72000 bytes=5508835
+@f3 sample dir=write t0=72000 t1=167000 bytes=1048576
+@f3 sample dir=write t0=167000 t1=168000 bytes=5926120
+@f3 sample dir=write t0=168000 t1=169000 bytes=5681174
+@f3 progress done=444115325 total=1073741824 unit=bytes rate=2627901 eta=239
+@f3 sample dir=write t0=169000 t1=170000 bytes=4912256
+@f3 sample dir=write t0=170000 t1=171000 bytes=5057067
+@f3 sample dir=write t0=171000 t1=172000 bytes=5461842
+@f3 sample dir=write t0=172000 t1=173000 bytes=4537287
+@f3 sample dir=write t0=173000 t1=174000 bytes=5165685
+@f3 progress done=469249462 total=1073741824 unit=bytes rate=2696835 eta=224
+@f3 sample dir=write t0=174000 t1=175000 bytes=4745477
+@f3 sample dir=write t0=175000 t1=176000 bytes=4672564
+@f3 sample dir=write t0=176000 t1=177000 bytes=4589363
+@f3 sample dir=write t0=177000 t1=178000 bytes=5604341
+@f3 sample dir=write t0=178000 t1=179000 bytes=4690085
+@f3 progress done=493551292 total=1073741824 unit=bytes rate=2757269 eta=210
+@f3 sample dir=write t0=179000 t1=180000 bytes=4859336
+@f3 sample dir=write t0=180000 t1=181000 bytes=5064449
+@f3 sample dir=write t0=181000 t1=182000 bytes=5752004
+@f3 sample dir=write t0=182000 t1=183000 bytes=4620311
+@f3 sample dir=write t0=183000 t1=184000 bytes=5147787
+@f3 progress done=518995179 total=1073741824 unit=bytes rate=2820625 eta=196
+@f3 sample dir=write t0=184000 t1=185000 bytes=5291248
+@f3 sample dir=write t0=185000 t1=186000 bytes=5769122
+@f3 sample dir=write t0=186000 t1=187000 bytes=5677389
+@f3 sample dir=write t0=187000 t1=188000 bytes=5741361
+@f3 sample dir=write t0=188000 t1=189000 bytes=4903420
+@f3 progress done=546377719 total=1073741824 unit=bytes rate=2890887 eta=182
+@f3 sample dir=write t0=189000 t1=190000 bytes=5099289
+@f3 sample dir=write t0=190000 t1=191000 bytes=5018401
+@f3 sample dir=write t0=191000 t1=192000 bytes=5770279
+@f3 sample dir=write t0=192000 t1=193000 bytes=5875513
+@f3 sample dir=write t0=193000 t1=194000 bytes=4720967
+@f3 progress done=572862168 total=1073741824 unit=bytes rate=2952897 eta=169
+@f3 sample dir=write t0=194000 t1=195000 bytes=4757167
+@f3 sample dir=write t0=195000 t1=196000 bytes=4836930
+@f3 sample dir=write t0=196000 t1=197000 bytes=4838903
+@f3 sample dir=write t0=197000 t1=198000 bytes=5198981
+@f3 sample dir=write t0=198000 t1=199000 bytes=5348035
+@f3 progress done=597842184 total=1073741824 unit=bytes rate=3004232 eta=158
+@f3 sample dir=write t0=199000 t1=200000 bytes=4880990
+@f3 sample dir=write t0=200000 t1=201000 bytes=4510857
+@f3 sample dir=write t0=201000 t1=202000 bytes=5104512
+@f3 sample dir=write t0=202000 t1=203000 bytes=5033401
+@f3 sample dir=write t0=203000 t1=204000 bytes=5315434
+@f3 progress done=622687378 total=1073741824 unit=bytes rate=3052389 eta=147
+@f3 sample dir=write t0=204000 t1=205000 bytes=5868883
+@f3 sample dir=write t0=205000 t1=206000 bytes=5493096
+@f3 sample dir=write t0=206000 t1=207000 bytes=5242668
+@f3 sample dir=write t0=207000 t1=208000 bytes=5388775
+@f3 sample dir=write t0=208000 t1=209000 bytes=5472642
+@f3 progress done=650153442 total=1073741824 unit=bytes rate=3110782 eta=136
+@f3 sample dir=write t0=209000 t1=210000 bytes=4582263
+@f3 sample dir=write t0=210000 t1=211000 bytes=5792231
+@f3 sample dir=write t0=211000 t1=212000 bytes=5621136
+@f3 sample dir=write t0=212000 t1=213000 bytes=5756428
+@f3 sample dir=write t0=213000 t1=214000 bytes=5646756
+@f3 progress done=677552256 total=1073741824 unit=bytes rate=3166132 eta=125
+@f3 sample dir=write t0=214000 t1=215000 bytes=5066494
+@f3 sample dir=write t0=215000 t1=216000 bytes=5075938
+@f3 sample dir=write t0=216000 t1=217000 bytes=4653161
+@f3 sample dir=write t0=217000 t1=218000 bytes=5412668
+@f3 sample dir=write t0=218000 t1=219000 bytes=4594076
+@f3 progress done=702354593 total=1073741824 unit=bytes rate=3207098 eta=115
+@f3 sample dir=write t0=219000 t1=220000 bytes=4601374
+@f3 sample dir=write t0=220000 t1=221000 bytes=4803740
+@f3 sample dir=write t0=221000 t1=222000 bytes=4737255
+@f3 sample dir=write t0=222000 t1=223000 bytes=4991616
+@f3 sample dir=write t0=223000 t1=224000 bytes=4580235
+@f3 progress done=726068813 total=1073741824 unit=bytes rate=3241378 eta=107
+@f3 sample dir=write t0=224000 t1=225000 bytes=4505333
+@f3 sample dir=write t0=225000 t1=226000 bytes=4721460
+@f3 sample dir=write t0=226000 t1=227000 bytes=4650195
+@f3 sample dir=write t0=227000 t1=228000 bytes=5025325
+@f3 sample dir=write t0=228000 t1=229000 bytes=4541491
+@f3 progress done=749512617 total=1073741824 unit=bytes rate=3272980 eta=99
+@f3 sample dir=write t0=229000 t1=230000 bytes=5756169
+@f3 sample dir=write t0=230000 t1=231000 bytes=5383732
+@f3 sample dir=write t0=231000 t1=232000 bytes=4717575
+@f3 sample dir=write t0=232000 t1=233000 bytes=4865980
+@f3 sample dir=write t0=233000 t1=234000 bytes=5002114
+@f3 progress done=775238187 total=1073741824 unit=bytes rate=3312983 eta=90
+@f3 sample dir=write t0=234000 t1=235000 bytes=5026117
+@f3 sample dir=write t0=235000 t1=236000 bytes=4680787
+@f3 sample dir=write t0=236000 t1=237000 bytes=5719828
+@f3 sample dir=write t0=237000 t1=238000 bytes=5926129
+@f3 sample dir=write t0=238000 t1=239000 bytes=5171830
+@f3 progress done=801762878 total=1073741824 unit=bytes rate=3354656 eta=81
+@f3 sample dir=write t0=239000 t1=240000 bytes=5197367
+@f3 sample dir=write t0=240000 t1=241000 bytes=4627900
+@f3 sample dir=write t0=241000 t1=242000 bytes=4651230
+@f3 sample dir=write t0=242000 t1=243000 bytes=4995311
+@f3 sample dir=write t0=243000 t1=244000 bytes=4883867
+@f3 progress done=826118553 total=1073741824 unit=bytes rate=3385731 eta=73
+@f3 sample dir=write t0=244000 t1=245000 bytes=5691092
+@f3 sample dir=write t0=245000 t1=246000 bytes=4736018
+@f3 sample dir=write t0=246000 t1=247000 bytes=4538049
+@f3 sample dir=write t0=247000 t1=248000 bytes=5865860
+@f3 sample dir=write t0=248000 t1=249000 bytes=5260936
+@f3 progress done=852210508 total=1073741824 unit=bytes rate=3422532 eta=64
+@f3 sample dir=write t0=249000 t1=250000 bytes=4714788
+@f3 sample dir=write t0=250000 t1=251000 bytes=5282279
+@f3 sample dir=write t0=251000 t1=252000 bytes=4543697
+@f3 sample dir=write t0=252000 t1=253000 bytes=5260724
+@f3 sample dir=write t0=253000 t1=254000 bytes=5905235
+@f3 progress done=877917231 total=1073741824 unit=bytes rate=3456367 eta=56
+@f3 sample dir=write t0=254000 t1=255000 bytes=5740418
+@f3 sample dir=write t0=255000 t1=256000 bytes=5501257
+@f3 sample dir=write t0=256000 t1=257000 bytes=4878655
+@f3 sample dir=write t0=257000 t1=258000 bytes=5029747
+@f3 sample dir=write t0=258000 t1=259000 bytes=4744037
+@f3 progress done=903811345 total=1073741824 unit=bytes rate=3489619 eta=48
+@f3 sample dir=write t0=259000 t1=260000 bytes=5609643
+@f3 sample dir=write t0=260000 t1=261000 bytes=5267139
+@f3 sample dir=write t0=261000 t1=262000 bytes=5619827
+@f3 sample dir=write t0=262000 t1=263000 bytes=4976750
+@f3 sample dir=write t0=263000 t1=264000 bytes=4824172
+@f3 progress done=930108876 total=1073741824 unit=bytes rate=3523139 eta=40
+@f3 sample dir=write t0=264000 t1=265000 bytes=5666272
+@f3 sample dir=write t0=265000 t1=266000 bytes=5914429
+@f3 sample dir=write t0=266000 t1=267000 bytes=5725111
+@f3 sample dir=write t0=267000 t1=268000 bytes=5658498
+@f3 sample dir=write t0=268000 t1=269000 bytes=5676034
+@f3 progress done=958749220 total=1073741824 unit=bytes rate=3564123 eta=32
+@f3 sample dir=write t0=269000 t1=270000 bytes=5563758
+@f3 sample dir=write t0=270000 t1=271000 bytes=4829464
+@f3 sample dir=write t0=271000 t1=272000 bytes=5245741
+@f3 sample dir=write t0=272000 t1=273000 bytes=5013809
+@f3 sample dir=write t0=273000 t1=274000 bytes=4546470
+@f3 progress done=983948462 total=1073741824 unit=bytes rate=3591052 eta=25
+@f3 sample dir=write t0=274000 t1=275000 bytes=4544977
+@f3 sample dir=write t0=275000 t1=276000 bytes=4904847
+@f3 sample dir=write t0=276000 t1=277000 bytes=4875878
+@f3 sample dir=write t0=277000 t1=278000 bytes=5495998
+@f3 sample dir=write t0=278000 t1=279000 bytes=5873773
+@f3 progress done=1009643935 total=1073741824 unit=bytes rate=3618795 eta=17
+@f3 sample dir=write t0=279000 t1=280000 bytes=5144982
+@f3 sample dir=write t0=280000 t1=281000 bytes=5845877
+@f3 sample dir=write t0=281000 t1=282000 bytes=5918882
+@f3 sample dir=write t0=282000 t1=283000 bytes=5871605
+@f3 sample dir=write t0=283000 t1=284000 bytes=5026793
+@f3 progress done=1037452074 total=1073741824 unit=bytes rate=3653000 eta=9
+@f3 sample dir=write t0=284000 t1=285000 bytes=4820481
+@f3 sample dir=write t0=285000 t1=286000 bytes=4829616
+@f3 sample dir=write t0=286000 t1=287000 bytes=4786486
+@f3 sample dir=write t0=287000 t1=288000 bytes=4797458
+@f3 sample dir=write t0=288000 t1=289000 bytes=5398039
+@f3 progress done=1062084154 total=1073741824 unit=bytes rate=3675031 eta=3
+@f3 sample dir=write t0=289000 t1=290000 bytes=5793341
+@f3 sample dir=write t0=290000 t1=291000 bytes=5707663
+@f3 sample dir=write t0=291000 t1=291030 bytes=156666
+OK!
+Free space: 0.00 Byte
+Average writing speed: 3.52 MB/s
+@f3 result bytes=1073741824 rate=3689454 first=1 last=1 full=1
+@f3 end code=0
+@f3 start tool=f3read version=10.0
+F3 read 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+@f3 step id=read index=1 count=1
+                  SECTORS      ok/corrupted/changed/overwritten
+@f3 sample dir=read t0=0 t1=1000 bytes=20115559
+@f3 sample dir=read t0=1000 t1=2000 bytes=20891714
+@f3 sample dir=read t0=2000 t1=3000 bytes=17108647
+@f3 sample dir=read t0=3000 t1=4000 bytes=20155819
+@f3 sample dir=read t0=4000 t1=5000 bytes=21474540
+@f3 progress done=99746279 total=1073741824 unit=bytes rate=19949255 eta=48
+@f3 sample dir=read t0=5000 t1=6000 bytes=20799946
+@f3 sample dir=read t0=6000 t1=7000 bytes=20629743
+@f3 sample dir=read t0=7000 t1=8000 bytes=19189749
+@f3 sample dir=read t0=8000 t1=9000 bytes=17604736
+@f3 sample dir=read t0=9000 t1=10000 bytes=20836104
+@f3 progress done=198806557 total=1073741824 unit=bytes rate=19880655 eta=44
+@f3 sample dir=read t0=10000 t1=11000 bytes=18419681
+@f3 sample dir=read t0=11000 t1=12000 bytes=20897958
+@f3 sample dir=read t0=12000 t1=13000 bytes=21802010
+@f3 sample dir=read t0=13000 t1=14000 bytes=18754777
+@f3 sample dir=read t0=14000 t1=15000 bytes=18784139
+@f3 progress done=297465122 total=1073741824 unit=bytes rate=19831008 eta=39
+@f3 sample dir=read t0=15000 t1=16000 bytes=21670449
+@f3 sample dir=read t0=16000 t1=17000 bytes=20495634
+@f3 sample dir=read t0=17000 t1=18000 bytes=17559659
+@f3 sample dir=read t0=18000 t1=19000 bytes=17332287
+@f3 sample dir=read t0=19000 t1=20000 bytes=17459889
+@f3 progress done=391983040 total=1073741824 unit=bytes rate=19599152 eta=34
+@f3 sample dir=read t0=20000 t1=21000 bytes=21448477
+@f3 sample dir=read t0=21000 t1=22000 bytes=20928008
+@f3 sample dir=read t0=22000 t1=23000 bytes=17433554
+@f3 sample dir=read t0=23000 t1=24000 bytes=21033893
+@f3 sample dir=read t0=24000 t1=25000 bytes=21847779
+@f3 progress done=494674751 total=1073741824 unit=bytes rate=19786990 eta=29
+@f3 sample dir=read t0=25000 t1=26000 bytes=20138263
+@f3 sample dir=read t0=26000 t1=27000 bytes=18514356
+@f3 sample dir=read t0=27000 t1=28000 bytes=19563508
+@f3 sample dir=read t0=28000 t1=29000 bytes=17353166
+@f3 sample dir=read t0=29000 t1=30000 bytes=16735373
+@f3 progress done=586979417 total=1073741824 unit=bytes rate=19565980 eta=24
+@f3 sample dir=read t0=30000 t1=31000 bytes=21797950
+@f3 sample dir=read t0=31000 t1=32000 bytes=20098078
+@f3 sample dir=read t0=32000 t1=33000 bytes=19446666
+@f3 sample dir=read t0=33000 t1=34000 bytes=21600742
+@f3 sample dir=read t0=34000 t1=35000 bytes=18955719
+@f3 progress done=688878572 total=1073741824 unit=bytes rate=19682244 eta=19
+@f3 sample dir=read t0=35000 t1=36000 bytes=21273263
+@f3 sample dir=read t0=36000 t1=37000 bytes=21032013
+@f3 sample dir=read t0=37000 t1=38000 bytes=17776836
+@f3 sample dir=read t0=38000 t1=39000 bytes=17992709
+@f3 sample dir=read t0=39000 t1=40000 bytes=18210379
+@f3 progress done=785163772 total=1073741824 unit=bytes rate=19629094 eta=14
+@f3 sample dir=read t0=40000 t1=41000 bytes=17932934
+@f3 sample dir=read t0=41000 t1=42000 bytes=19763425
+@f3 sample dir=read t0=42000 t1=43000 bytes=18032558
+@f3 sample dir=read t0=43000 t1=44000 bytes=18877414
+@f3 sample dir=read t0=44000 t1=45000 bytes=17353641
+@f3 progress done=877123744 total=1073741824 unit=bytes rate=19491638 eta=10
+@f3 sample dir=read t0=45000 t1=46000 bytes=21475810
+@f3 sample dir=read t0=46000 t1=47000 bytes=18532225
+@f3 sample dir=read t0=47000 t1=48000 bytes=19084587
+@f3 sample dir=read t0=48000 t1=49000 bytes=19747081
+@f3 sample dir=read t0=49000 t1=50000 bytes=21445538
+@f3 progress done=977408985 total=1073741824 unit=bytes rate=19548179 eta=4
+@f3 sample dir=read t0=50000 t1=51000 bytes=18885964
+@f3 sample dir=read t0=51000 t1=52000 bytes=21516579
+@f3 sample dir=read t0=52000 t1=53000 bytes=19314726
+@f3 sample dir=read t0=53000 t1=54000 bytes=19474417
+@f3 sample dir=read t0=54000 t1=54882 bytes=17141153
+@f3 progress done=1073741824 total=1073741824 unit=bytes rate=19564553 eta=0
+Validating file 1.h2w ... 2097152/        0/      0/      0
+
+  Data OK: 0.71 GB (1482752 sectors)
+Data LOST: 0.29 GB (614400 sectors)
+Average reading speed: 18.66 MB/s
+@f3 result ok=1482752 bad=614400 changed=0 overwritten=0 bytes=1073741824 rate=19564553 complete=1
+@f3 end code=0

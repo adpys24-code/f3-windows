@@ -1,0 +1,31 @@
+@f3 start tool=f3probe version=10.0
+F3 probe 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+WARNING: Probing normally takes from a few seconds to 15 minutes, but
+         it can take longer. Please be patient.
+
+@f3 step id=cache index=1 count=4
+@f3 step id=module index=2 count=4
+@f3 step id=sampling index=3 count=4
+@f3 step id=restore index=4 count=4
+Probe finished, putting blocks back... Done
+
+Bad news: The device `\\.\PhysicalDrive8' is a counterfeit of type limbo
+
+Use the command below to check all blocks in the usable area:
+f3brew --fix-cmd --end-at=14845311 \\.\PhysicalDrive8
+If you prefer checking with f3write/f3read, use the following command:
+f3fix --last-sec=14845311 \\.\PhysicalDrive8
+
+Device geometry:
+	         *Usable* size: 7.08 GiB (14845312 blocks)
+	        Announced size: 62.50 GiB (131072000 blocks)
+	                Module: 64.00 GiB (2^36 Bytes)
+	Approximate cache size: 256.00 MiB (524288 blocks)
+	   Physical block size: 512.00 Bytes (2^9 Bytes)
+
+Probe time: 41'00"
+@f3 result verdict=limbo usable=7600799744 announced=67108864000 module=68719476736 cache=268435456 block=512 last-sec=14845311 ms=2460000 unrestored=0
+@f3 end code=102

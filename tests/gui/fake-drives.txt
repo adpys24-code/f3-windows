@@ -1,0 +1,10 @@
+# The drives of the mockup, for f3-windows.exe --fake-drives <file>.
+# One drive a line: key=value pairs and flags; model= takes the rest of
+# the line. Flags: removable, hdd, system, internal, hub, usb3.
+disk=7 bus=usb size=16357785600 letters=K serial=0123456789AB removable usb=480 model=VendorCo ProductCode
+disk=8 bus=usb size=67108864000 letters=L serial=FAKE0008 removable usb=480 usb3 model=Generic Flash Disk
+disk=9 bus=sd size=32010928128 letters=M serial=SD0009 removable usb=5000 usb3 model=SD card
+disk=10 bus=usb size=2000398934016 letters=N serial=WD0010 hdd usb=5000 usb3 hub model=WD Elements
+disk=1 bus=sata size=2000398934016 letters=D serial=ST0001 hdd internal model=Seagate ST2000DM
+disk=11 bus=virtual size=1073741824 letters=V model=Virtual disk
+disk=0 bus=nvme size=500107862016 letters=C serial=S970 internal system model=Samsung SSD 970

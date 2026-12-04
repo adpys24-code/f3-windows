@@ -1,0 +1,43 @@
+@f3 start tool=f3speed version=10.0
+F3 speed 10.0
+Copyright (C) 2010 Digirati Internet LTDA.
+This is free software; see the source for copying conditions.
+
+Test file: K:/f3speed.tmp (64 MiB in 1 MiB blocks)
+
+@f3 step id=write index=1 count=5
+## Large-block write (1 MiB blocks)
+@f3 progress done=48234496 total=67108864 unit=bytes rate=98737183 eta=0
+@f3 sample dir=write t0=0 t1=859 bytes=67108864
+@f3 progress done=67108864 total=67108864 unit=bytes rate=78092677 eta=0
+@f3 result step=write bytes=67108864 ms=859 avg=78092677 first10=0 sustained=0
+  Average: 78.1 MB/s
+@f3 step id=read index=2 count=5
+## Large-block read (1 MiB blocks)
+@f3 progress done=47185920 total=67108864 unit=bytes rate=92438036 eta=0
+@f3 sample dir=read t0=859 t1=1510 bytes=67108864
+@f3 progress done=67108864 total=67108864 unit=bytes rate=103009228 eta=0
+@f3 result step=read bytes=67108864 ms=651 avg=103009228 first10=0 sustained=0
+  Average: 103 MB/s
+@f3 step id=random-write index=3 count=5
+## Random 4 KiB write (2 s, 1 at a time)
+@f3 progress done=500 total=2000 unit=ms rate=2481521 eta=1
+@f3 progress done=1024 total=2000 unit=ms rate=1395158 eta=0
+@f3 progress done=1525 total=2000 unit=ms rate=1001768 eta=0
+@f3 progress done=2000 total=2000 unit=ms rate=1322510 eta=0
+@f3 result step=random-write qd=1 ops=647 ms=2004 avg-us=3090 p99-us=46715 max-us=286159
+  1.32 MB/s, 323 IOPS (647 requests)
+  Request time: average 3.09 ms, slowest 1% 46.7 ms, slowest 286 ms
+@f3 step id=random-read index=4 count=5
+## Random 4 KiB read (2 s, 1 at a time)
+@f3 progress done=506 total=2000 unit=ms rate=372284 eta=1
+@f3 progress done=1005 total=2000 unit=ms rate=362481 eta=0
+@f3 progress done=1509 total=2000 unit=ms rate=358187 eta=0
+@f3 progress done=2000 total=2000 unit=ms rate=355597 eta=0
+@f3 result step=random-read qd=1 ops=174 ms=2004 avg-us=11508 p99-us=25552 max-us=40554
+  0.356 MB/s, 86.8 IOPS (174 requests)
+  Request time: average 11.5 ms, slowest 1% 25.6 ms, slowest 40.6 ms
+@f3 step id=delete index=5 count=5
+@f3 result step=all mismatch=0
+Read back: every block matched
+@f3 end code=0
