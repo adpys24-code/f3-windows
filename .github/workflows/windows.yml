@@ -1,0 +1,84 @@
+name: Windows
+
+on:
+  push: {}
+  pull_request: {}
+
+jobs:
+  windows-build:
+    name: Windows build
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: make mingw-w64-ucrt-x86_64-gcc
+
+      # The six tools and the app, f3-windows.exe.
+      - run: make
+      # The tests that need no administrator rights.
+      - run: make check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f3-windows
+          path: |
+            build/*.exe
+            !build/f3-windows-test.exe
+          if-no-files-found: error
+
+  # A tag such as v9.0-win1 publishes the release 9.0-win1.
+  release:
+    name: Release
+    needs: windows-build
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      contains(github.ref_name, '-win')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: f3-windows
+          path: exes
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist tools
+          cp exes/f3-windows.exe "dist/f3-windows-${version}-x64.exe"
+          for t in f3write f3read f3probe f3brew f3fix f3speed; do
+            cp "exes/$t.exe" tools/
+          done
+          cp LICENSE README.rst tools/
+          (cd tools && zip -9 "../dist/f3-windows-tools-${version}-x64.zip" *)
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+
+      - name: Check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in "f3-windows-${version}-x64.exe" \
+              "f3-windows-tools-${version}-x64.zip" SHA256SUMS.txt; do
+            test -s "dist/$f" || { echo "missing: $f"; exit 1; }
+          done
+          unzip -l "dist/f3-windows-tools-${version}-x64.zip"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "F3 for Windows $version" \
+            --notes "f3-windows-${version}-x64.exe is the app: pick a drive and an action, and it shows the progress and the results. It asks for administrator rights when it starts. f3-windows-tools-${version}-x64.zip holds the six command-line programs. SHA256SUMS.txt lists the checksums. The files aren't signed yet, so Windows SmartScreen may warn the first time."

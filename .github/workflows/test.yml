@@ -31,6 +31,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libparted-dev libudev-dev
       - run: make all extra
 
+      # The checks use a temporary folder of their own, so one run of the
+      # matrix is enough.
+      - if: matrix.volume == '/tmp' && matrix.asroot.name == ''
+        run: make check
+
       - if: matrix.volume == 'relative-path'
         run: mkdir relative-path
 
