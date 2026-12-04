@@ -96,6 +96,40 @@ static inline bool is_aligned(const void *ptr, size_t alignment)
 	return ((uintptr_t)ptr & (alignment - 1)) == 0;
 }
 
+/* Memory from f3_aligned_alloc() must be released with f3_aligned_free()
+ * because Windows doesn't have aligned_alloc(), and the memory from
+ * its replacement, _aligned_malloc(), can't be released with free().
+ */
+#ifdef _WIN32
+
+#include <malloc.h>
+
+static inline void *f3_aligned_alloc(size_t alignment, size_t size)
+{
+	return _aligned_malloc(size, alignment);
+}
+
+static inline void f3_aligned_free(void *ptr)
+{
+	_aligned_free(ptr);
+}
+
+#else
+
+#include <stdlib.h>
+
+static inline void *f3_aligned_alloc(size_t alignment, size_t size)
+{
+	return aligned_alloc(alignment, size);
+}
+
+static inline void f3_aligned_free(void *ptr)
+{
+	free(ptr);
+}
+
+#endif	/* _WIN32 */
+
 void print_header(FILE *f, const char *name);
 
 long long arg_to_ll_bytes(const struct argp_state *state, const char *arg);

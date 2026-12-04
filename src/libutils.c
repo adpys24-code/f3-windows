@@ -36,7 +36,7 @@ uint64_t clp2(uint64_t x)
 
 const char *adjust_unit(double *ptr_bytes)
 {
-	const char *units[] = {"Bytes", "KB", "MB", "GB", "TB", "PB", "EB"};
+	const char *units[] = {"Bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
 	unsigned int i = 0;
 	double final = *ptr_bytes;
 

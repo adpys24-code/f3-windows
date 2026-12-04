@@ -8,6 +8,8 @@
 
 #include "version.h"
 #include "libutils.h"
+#include "libmr.h"
+#include "libstop.h"
 
 /* Argp's global variables. */
 const char *argp_program_version = "F3 Fix " F3_STR_VERSION;
@@ -36,6 +38,7 @@ static struct argp_option options[] = {
 		"List all supported disk types",			3},
 	{"list-fs-types",	's',	NULL,		0,
 		"List all supported types of file systems",		0},
+	MR_ARGP_OPTIONS,
 	{ 0 }
 };
 
@@ -44,8 +47,8 @@ struct args {
 	bool	list_fs_types;
 
 	bool	boot;
-
-	/* 29 free bytes. */
+	bool	machine_readable;
+	bool	stop_from_stdin;
 
 	const char		*dev_filename;
 	PedDiskType		*disk_type;
@@ -106,6 +109,14 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 
 	case 's':
 		args->list_fs_types = true;
+		break;
+
+	case MR_OPT_MACHINE_READABLE:
+		args->machine_readable = true;
+		break;
+
+	case MR_OPT_STOP_FROM_STDIN:
+		args->stop_from_stdin = true;
 		break;
 
 	case ARGP_KEY_INIT:
@@ -254,10 +265,16 @@ int main(int argc, char *argv[])
 	};
 
 	PedDevice *dev;
+	bool replug;
 	int ret;
+
+	mr_init("f3fix");
 
 	/* Read parameters. */
 	argp_parse(&argp, argc, argv, 0, NULL, &args);
+	if (args.machine_readable)
+		mr_enable();
+	stop_init(args.stop_from_stdin);
 	print_header(stdout, "fix");
 
 	if (args.list_disk_types)
@@ -270,19 +287,43 @@ int main(int argc, char *argv[])
 		/* If the user has asked for the types,
 		 * she doesn't want to fix the drive yet.
 		 */
-		return 0;
+		return mr_exit(0);
 	}
+
+	mr_event("step", "id=table index=1 count=1");
 
 	/* XXX If @dev is a partition, refer the user to
 	 * the disk of this partition.
 	 */
 	dev = ped_device_get(args.dev_filename);
 	if (!dev)
-		return 1;
+		return mr_exit(1);
 
+	/* Last chance to stop: once started, the table is written whole. */
+	if (stop_requested()) {
+		ped_device_destroy(dev);
+		printf("Stopped by user.\n");
+		mr_event("stopped", "unrestored=0");
+		return mr_exit(F3_EXIT_STOPPED);
+	}
+
+	stop_hold("Writing the partition table; please wait.");
 	ret = !fix_disk(dev, args.disk_type, args.fs_type, args.boot,
 		args.first_sec, args.last_sec);
-	printf("Drive `%s' was successfully fixed\n", args.dev_filename);
+	stop_hold(NULL);
+	if (!ret)
+		printf("Drive `%s' was successfully fixed\n",
+			args.dev_filename);
 	ped_device_destroy(dev);
-	return ret;
+
+#ifdef _WIN32
+	/* The Windows port tells the user to replug after a new table. */
+	replug = !ret;
+#else
+	replug = false;
+#endif
+	mr_event("result", "ok=%d table=%s fs=%s first=%lld last=%lld replug=%d",
+		!ret, args.disk_type->name, args.fs_type->name,
+		(long long)args.first_sec, (long long)args.last_sec, replug);
+	return mr_exit(ret);
 }

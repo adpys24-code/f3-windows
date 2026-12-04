@@ -11,12 +11,16 @@
 #include <math.h>
 #include <time.h>
 #include <string.h>
+#include <inttypes.h>
 
 #include "libflow.h"
 #include "libutils.h"
+#include "libmr.h"
 
-/* Apple Macintosh / OpenBSD */
-#if (__APPLE__ && __MACH__) || defined(__OpenBSD__)
+/* Apple Macintosh / OpenBSD / Windows
+ * Windows' clock_nanosleep() doesn't support CLOCK_MONOTONIC.
+ */
+#if (__APPLE__ && __MACH__) || defined(__OpenBSD__) || defined(_WIN32)
 
 static void nssleep(uint64_t wait_ns)
 {
@@ -82,6 +86,7 @@ void init_flow(struct flow *fw, unsigned int block_order, uint64_t total_blocks,
 	fw->measured_blocks		= 0;
 	fw->measured_time_ns		= 0;
 	fw->erase			= 0;
+	fw->mr_progress			= true;
 	fw->has_rem_chunk_blocks	= false;
 	fw->rem_chunk_blocks		= 0;
 	fw->rem_chunk_speed		= 0;
@@ -149,11 +154,40 @@ static inline bool has_enough_measurements(const struct flow *fw)
 		at_buf += c;			\
 	} while (0)
 
+/* Nanoseconds left at the average speed so far. */
+static uint64_t rem_time_ns(const struct flow *fw, uint64_t processed_blocks)
+{
+	const double rem_blocks = fw->total_blocks - processed_blocks;
+	const double speed_blocks_per_ns =
+		(double)fw->measured_blocks / fw->measured_time_ns;
+
+	return round(rem_blocks / speed_blocks_per_ns);
+}
+
+/* The progress event of --machine-readable, in bytes. */
+static void report_progress_mr(const struct flow *fw,
+	uint64_t processed_blocks, double inst_speed)
+{
+	char eta[32] = "";
+
+	if (has_enough_measurements(fw)) {
+		snprintf(eta, sizeof(eta), " eta=%" PRIu64,
+			(rem_time_ns(fw, processed_blocks) + 500000000) /
+			1000000000);
+	}
+	mr_event("progress", "done=%" PRIu64 " total=%" PRIu64
+		" unit=bytes rate=%" PRIu64 "%s",
+		processed_blocks << fw->block_order,
+		fw->total_blocks << fw->block_order,
+		isfinite(inst_speed) && inst_speed > 0
+			? (uint64_t)llround(inst_speed) : 0, eta);
+}
+
 static void report_progress(struct flow *fw, double inst_speed)
 {
 	const uint64_t total_processed_blocks =
 		fw_get_total_processed_blocks(fw);
-	const char *unit = adjust_unit(&inst_speed);
+	const char *unit;
 	double percent;
 	char buf[128 + TIME_STR_SIZE];
 	char *at_buf = buf;
@@ -167,24 +201,26 @@ static void report_progress(struct flow *fw, double inst_speed)
 	if (fw->total_blocks < total_processed_blocks)
 		fw->total_blocks = total_processed_blocks;
 
+	if (mr_enabled()) {
+		if (fw->mr_progress)
+			report_progress_mr(fw, total_processed_blocks,
+				inst_speed);
+		return;
+	}
+
+	unit = adjust_unit(&inst_speed);
 	percent = total_processed_blocks * 100.0 / fw->total_blocks;
 	c = snprintf(at_buf, rem_size, "%.2f%% -- %.2f %s/s",
 		percent, inst_speed, unit);
 	CHECK_AND_MOVE;
 
 	if (has_enough_measurements(fw)) {
-		const double rem_blocks =
-			fw->total_blocks - total_processed_blocks;
-		const double speed_blocks_per_ns =
-			(double)fw->measured_blocks / fw->measured_time_ns;
-		const uint64_t rem_time_ns =
-			round(rem_blocks / speed_blocks_per_ns);
-
 		c = snprintf(at_buf, rem_size, " -- ");
 		CHECK_AND_MOVE;
 
 		assert(rem_size >= TIME_STR_SIZE);
-		c = nsec_to_str(rem_time_ns, at_buf);
+		c = nsec_to_str(rem_time_ns(fw, total_processed_blocks),
+			at_buf);
 		CHECK_AND_MOVE;
 	}
 
@@ -294,6 +330,29 @@ static void update_rem_chunk_blocks(struct flow *fw, double inst_speed)
 	fw->rem_chunk_speed = inst_speed;
 }
 
+/* The smallest chunk size to recommend in bytes.
+ *
+ * The recommendation comes from the first measurements, and it holds
+ * for good. A drive with erratic latencies can make a tiny chunk size look
+ * best in them, for example, by absorbing the first few small requests in
+ * a cache, or by stalling on the first larger one. On slow flash drives,
+ * however, the fixed cost of each request dominates small requests; one
+ * drive wrote 4 KiB chunks 28 times slower than large ones, and probing it
+ * took two and a half hours.
+ */
+#define MIN_REC_CHUNK_BYTES	(1ULL << 20)
+
+/* Recommend a chunk size to the caller. */
+static void recommend_chunk(struct flow *fw)
+{
+	const uint64_t min_blocks = MIN_REC_CHUNK_BYTES >> fw->block_order;
+
+	assert(fw->rem_chunk_blocks != 0);
+	if (fw->rem_chunk_blocks < min_blocks)
+		fw->rem_chunk_blocks = min_blocks;
+	fw->has_rem_chunk_blocks = true;
+}
+
 void measure(struct flow *fw, uint64_t processed_blocks,
 	struct fw_measurement *m)
 {
@@ -392,11 +451,8 @@ void measure(struct flow *fw, uint64_t processed_blocks,
 	switch (fw->state) {
 	case FW_INC:
 		if (is_rate_above(fw, delay_ns, inst_speed)) {
-			if (!fw->has_rem_chunk_blocks) {
-				/* Recommend a chunk size to caller. */
-				assert(fw->rem_chunk_blocks != 0);
-				fw->has_rem_chunk_blocks = true;
-			}
+			if (!fw->has_rem_chunk_blocks)
+				recommend_chunk(fw);
 			move_to_search(fw,
 				fw->blocks_per_delay - fw->step_blocks / 2,
 				fw->blocks_per_delay);
@@ -434,12 +490,10 @@ void measure(struct flow *fw, uint64_t processed_blocks,
 
 	case FW_STEADY: {
 		if (!fw->has_rem_chunk_blocks) {
-			/* Recommend a chunk size to caller.
-			 * Execution reaches here when fw->max_process_rate is
+			/* Execution reaches here when fw->max_process_rate is
 			 * throttling the flow.
 			 */
-			assert(fw->rem_chunk_blocks != 0);
-			fw->has_rem_chunk_blocks = true;
+			recommend_chunk(fw);
 			/* Since it's in steady state, go for another round
 			 * before making any change.
 			 */
@@ -508,7 +562,7 @@ void print_avg_seq_speed(const struct flow *fw, const char *speed_type,
 static inline void __dbuf_free(struct dynamic_buffer *dbuf)
 {
 	if (dbuf->buf != dbuf->backup_buf)
-		free(dbuf->buf);
+		f3_aligned_free(dbuf->buf);
 }
 
 void dbuf_free(struct dynamic_buffer *dbuf)
@@ -551,7 +605,7 @@ char *dbuf_get_buf(struct dynamic_buffer *dbuf, unsigned int align_order,
 	__dbuf_free(dbuf);
 	threshold = sizeof(dbuf->backup_buf) - align_head(align_order);
 	do {
-		dbuf->buf = aligned_alloc(alignment, size);
+		dbuf->buf = f3_aligned_alloc(alignment, size);
 		if (dbuf->buf != NULL) {
 			dbuf->len = size;
 			*psize = size;

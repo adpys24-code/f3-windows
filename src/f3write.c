@@ -22,7 +22,15 @@
 #include "libutils.h"
 #include "libfile.h"
 #include "libflow.h"
+#include "libfileio.h"
+#include "libmr.h"
+#include "libspeed.h"
+#include "libstop.h"
 #include "version.h"
+
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
 
 /* Argp's global variables. */
 const char *argp_program_version = "F3 Write " F3_STR_VERSION;
@@ -38,10 +46,11 @@ static struct argp_option options[] = {
 		"First NUM.h2w file to be written",			1},
 	{"end-at",		'e',	"NUM",		0,
 		"Last NUM.h2w file to be written",			0},
-	{"max-write-rate",	'w',	"KB/s",		0,
+	{"max-write-rate",	'w',	"KiB/s",		0,
 		"Maximum write rate",					0},
 	{"show-progress",	'p',	"NUM",		0,
 		"Show progress if NUM is not zero",			0},
+	MR_ARGP_OPTIONS,
 	{ 0 }
 };
 
@@ -50,6 +59,8 @@ struct args {
 	uint64_t	end_at;
 	uint64_t	max_write_rate;
 	int		show_progress;
+	bool		machine_readable;
+	bool		stop_from_stdin;
 	const char	*dev_path;
 };
 
@@ -79,12 +90,20 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_write_rate = ll;
 		break;
 
 	case 'p':
 		args->show_progress = !!arg_to_ll_bytes(state, arg);
+		break;
+
+	case MR_OPT_MACHINE_READABLE:
+		args->machine_readable = true;
+		break;
+
+	case MR_OPT_STOP_FROM_STDIN:
+		args->stop_from_stdin = true;
 		break;
 
 	case ARGP_KEY_INIT:
@@ -130,7 +149,7 @@ static int write_all(int fd, const char *buf, size_t *pbytes)
 	ssize_t rc;
 	size_t done = 0;
 	do {
-		rc = write(fd, buf + done, *pbytes - done);
+		rc = fio_write(fd, buf + done, *pbytes - done);
 		if (rc < 0) {
 			rc = errno;
 			goto out;
@@ -144,9 +163,12 @@ out:
 	return rc;
 }
 
+/* *@pt0_ms is when the first write started; filling the buffer doesn't
+ * count toward the speed.
+ */
 static int write_chunk(struct flow *fw, struct dynamic_buffer *dbuf,
 	int fd, uint64_t remaining_blocks, uint64_t *poffset,
-	size_t *ptot_bytes_written)
+	size_t *ptot_bytes_written, uint64_t *pt0_ms)
 {
 	int rc = 0;
 	uint64_t chunk_size = MIN(get_rem_chunk_blocks(fw), remaining_blocks)
@@ -155,6 +177,7 @@ static int write_chunk(struct flow *fw, struct dynamic_buffer *dbuf,
 	char * const buf = dbuf_get_buf(dbuf, 0, &len);
 	size_t tot_bytes_written = 0;
 
+	*pt0_ms = mr_now_ms();
 	while (chunk_size > 0) {
 		const size_t turn_size = MIN(chunk_size, len);
 		size_t bytes_written = turn_size;
@@ -162,6 +185,8 @@ static int write_chunk(struct flow *fw, struct dynamic_buffer *dbuf,
 		assert((turn_size & (SECTOR_SIZE - 1)) == 0);
 		fill_buffer(buf, turn_size >> SECTOR_ORDER, poffset);
 
+		if (tot_bytes_written == 0)
+			*pt0_ms = mr_now_ms();
 		rc = write_all(fd, buf, &bytes_written);
 		tot_bytes_written += bytes_written;
 		if (rc != 0)
@@ -175,9 +200,24 @@ out:
 	return rc;
 }
 
-/* Return true when disk is full. */
-static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
-	const char *path, uint64_t number, int *phas_suggested_max_write_rate)
+/* How create_and_fill_file() ended. */
+enum fill_end {
+	FILL_NEXT,	/* Go on to the next file. */
+	FILL_FULL,	/* The drive is full. */
+	FILL_GONE,	/* The drive is gone. */
+	FILL_STOPPED,	/* Stopped by the user. */
+};
+
+/* What a run has done so far. */
+struct run {
+	struct sampler	sp;
+	uint64_t	bytes;	/* Bytes written. */
+	uint64_t	last;	/* The last file created, from 1; 0 if none. */
+};
+
+static enum fill_end create_and_fill_file(struct flow *fw,
+	struct dynamic_buffer *dbuf, struct run *run, const char *path,
+	uint64_t number, int *phas_suggested_max_write_rate)
 {
 	const unsigned int block_size = fw_get_block_size(fw);
 	const unsigned int block_order = fw_get_block_order(fw);
@@ -194,6 +234,7 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	int fd, saved_errno;
 	uint64_t offset;
 	struct timespec file_t1, file_t2;
+	bool stopped = false;
 
 	assert(GIGABYTE_ORDER >= block_order);
 
@@ -202,16 +243,23 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	assert(full_fn);
 	printf("Creating file %s ... ", filename);
 	fflush(stdout);
-	fd = open(full_fn, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+	mr_break_line();
+	fd = open(full_fn, O_CREAT | O_WRONLY | O_TRUNC | O_BINARY,
+		S_IRUSR | S_IWUSR);
 	if (fd < 0) {
-		if (errno == ENOSPC) {
+		const int open_errno = errno;
+
+		if (open_errno == ENOSPC) {
 			printf("No space left.\n");
 			free(full_fn);
-			return true;
+			return FILL_FULL;
 		}
-		err(errno, "Can't create file %s", full_fn);
+		if (open_errno == ENODEV)
+			mr_error_errno(open_errno);
+		err(open_errno, "Can't create file %s", full_fn);
 	}
 	assert(fd >= 0);
+	run->last = number + 1;
 
 	/* Write content. */
 	saved_errno = 0;
@@ -220,24 +268,27 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	start_measurement(fw);
 	while (remaining_blocks > 0) {
 		size_t bytes_written;
-		uint64_t written_blocks;
+		uint64_t written_blocks, t0_ms;
 		struct fw_measurement m;
 
+		/* Stop between chunks. */
+		if (stop_requested()) {
+			stopped = true;
+			break;
+		}
+
 		saved_errno = write_chunk(fw, dbuf, fd, remaining_blocks,
-			&offset, &bytes_written);
+			&offset, &bytes_written, &t0_ms);
 		if (bytes_written == 0)
 			break;
 
-		/* Push data to drive and tip the kernel. */
-		if (fdatasync(fd) < 0) {
-			/* Preserve the first error. */
-			if (saved_errno == 0)
-				saved_errno = errno;
-		}
-		if (saved_errno == 0) {
-			saved_errno = posix_fadvise(fd, 0, 0,
-				POSIX_FADV_DONTNEED);
-		}
+		/* Push data to drive and drop it from the cache. */
+		if (saved_errno == 0)
+			saved_errno = fio_flush_written(fd);
+		else
+			fio_flush_written(fd);
+		sampler_add(&run->sp, t0_ms, mr_now_ms(), bytes_written);
+		run->bytes += bytes_written;
 
 		assert((bytes_written & (block_size - 1)) == 0);
 		written_blocks = bytes_written >> block_order;
@@ -262,6 +313,13 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	assert(!clock_gettime(CLOCK_MONOTONIC, &file_t2));
 	close(fd);
 	free(full_fn);
+
+	if (stopped) {
+		/* End the "Creating file" line. */
+		if (!mr_enabled())
+			printf("\n");
+		return FILL_STOPPED;
+	}
 
 	if (saved_errno == 0 || saved_errno == ENOSPC) {
 		uint64_t file_time_ns = diff_timespec_ns(&file_t1, &file_t2);
@@ -293,7 +351,7 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 		} else {
 			printf("OK!\n");
 		}
-		return saved_errno == ENOSPC;
+		return saved_errno == ENOSPC ? FILL_FULL : FILL_NEXT;
 	}
 
 	/* Something went wrong. */
@@ -301,12 +359,13 @@ static int create_and_fill_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	printf("Write failure: %s\n", strerror(saved_errno));
 	if (saved_errno == EIO && !*phas_suggested_max_write_rate) {
 		*phas_suggested_max_write_rate = true;
-		printf("\nWARNING:\nThe write error above may be due to your memory card overheating\nunder constant, maximum write rate. You can test this hypothesis\ntouching your memory card. If it is hot, you can try f3write\nagain, once your card has cooled down, using parameter --max-write-rate=2048\nto limit the maximum write rate to 2MB/s, or another suitable rate.\n\n");
+		printf("\nWARNING:\nThe write error above may be due to your memory card overheating\nunder constant, maximum write rate. You can test this hypothesis\ntouching your memory card. If it is hot, you can try f3write\nagain, once your card has cooled down, using parameter --max-write-rate=2048\nto limit the maximum write rate to 2 MiB/s, or another suitable rate.\n\n");
 	} if (saved_errno == ENODEV) {
 		printf("Drive removed. Stopping f3write\n");
-		return true;
+		mr_error_errno(saved_errno);
+		return FILL_GONE;
 	}
-	return false;
+	return FILL_NEXT;
 }
 
 static inline void pr_freespace(uint64_t fs)
@@ -323,12 +382,16 @@ static int fill_fs(const char *path, uint64_t start_at, uint64_t end_at,
 	uint64_t free_blocks = get_free_blocks(path);
 	struct flow fw;
 	struct dynamic_buffer dbuf;
+	struct run run = { .bytes = 0, .last = 0 };
+	enum fill_end end = FILL_NEXT;
 	uint64_t i;
 	int has_suggested_max_write_rate = max_write_rate > 0;
 
 	pr_freespace(free_blocks << block_order);
 	if (free_blocks == 0) {
 		printf("No space!\n");
+		mr_event("result", "bytes=0 rate=0 first=%" PRIu64
+			" last=0 full=1", start_at + 1);
 		return 1;
 	}
 
@@ -353,16 +416,30 @@ static int fill_fs(const char *path, uint64_t start_at, uint64_t end_at,
 		(GIGABYTE_SIZE >> block_order),
 		progress ? printf_flush_cb : dummy_cb, 0);
 	dbuf_init(&dbuf);
-	for (i = start_at; i <= end_at; i++) {
-		if (create_and_fill_file(&fw, &dbuf, path, i,
-				&has_suggested_max_write_rate))
-			break;
+	sampler_init(&run.sp, "write");
+	mr_event("step", "id=write index=1 count=1");
+	for (i = start_at; i <= end_at && end == FILL_NEXT; i++) {
+		if (stop_requested())
+			end = FILL_STOPPED;
+		else
+			end = create_and_fill_file(&fw, &dbuf, &run, path, i,
+				&has_suggested_max_write_rate);
 	}
+	sampler_flush(&run.sp);
 	dbuf_free(&dbuf);
+
+	if (end == FILL_STOPPED) {
+		printf("Stopped by user.\n");
+		mr_event("stopped", "unrestored=0");
+		return F3_EXIT_STOPPED;
+	}
 
 	/* Final report. */
 	pr_freespace(get_free_blocks(path) << block_order);
 	print_avg_seq_speed(&fw, "write", true);
+	mr_event("result", "bytes=%" PRIu64 " rate=%" PRIu64 " first=%" PRIu64
+		" last=%" PRIu64 " full=%d", run.bytes, fw_get_avg_rate(&fw),
+		start_at + 1, run.last, end == FILL_FULL);
 	return 0;
 }
 
@@ -394,16 +471,25 @@ int main(int argc, char **argv)
 		.max_write_rate = FW_MAX_PROCESS_RATE_NONE,
 		/* If stdout isn't a terminal, suppress progress. */
 		.show_progress	= isatty(STDOUT_FILENO),
+		.machine_readable = false,
+		.stop_from_stdin = false,
 	};
+
+	mr_init("f3write");
 
 	/* Read parameters. */
 	argp_parse(&argp, argc, argv, 0, NULL, &args);
+	if (args.machine_readable) {
+		mr_enable();
+		args.show_progress = 0;
+	}
+	stop_init(args.stop_from_stdin);
 	print_header(stdout, "write");
 
 	adjust_dev_path(&args.dev_path);
 
 	unlink_old_files(args.dev_path, args.start_at, args.end_at);
 
-	return fill_fs(args.dev_path, args.start_at, args.end_at,
-		args.max_write_rate, args.show_progress);
+	return mr_exit(fill_fs(args.dev_path, args.start_at, args.end_at,
+		args.max_write_rate, args.show_progress));
 }

@@ -1,6 +1,7 @@
 #ifndef HEADER_LIBPROBE_H
 #define HEADER_LIBPROBE_H
 
+#include <errno.h>
 #include <stdint.h>
 
 #include "libutils.h"
@@ -39,8 +40,15 @@ struct probe_results {
 	uint64_t randr_blocks, randr_time_ns;
 };
 
+/* probe_device() stops between I/O requests once stop_requested(). */
+#define PROBE_STOPPED	(-ECANCELED)
+
+/* Return 0, PROBE_STOPPED, or -ENODEV when the drive is gone.
+ * @n_steps is the step count of the step events: 3, or 4 when the caller
+ * restores the blocks afterward.
+ */
 int probe_device(struct device *dev, struct probe_results *results,
 	progress_cb cb, int show_progress,
-	long max_read_rate, long max_write_rate);
+	long max_read_rate, long max_write_rate, unsigned int n_steps);
 
 #endif	/* HEADER_LIBPROBE_H */

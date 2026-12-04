@@ -9,6 +9,10 @@
 #include <sys/param.h>
 #include <sys/mount.h>	/* For statfs().	*/
 
+#elif defined(_WIN32)
+
+#include "win/compat.h"	/* For win_sector_order() and win_free_bytes(). */
+
 #else
 
 #include <sys/statvfs.h>
@@ -38,16 +42,20 @@ void adjust_dev_path(const char **dev_path)
 	}
 	*dev_path = ".";
 
+#ifndef _WIN32
 	if (!chroot(*dev_path)) {
 		assert(!chdir("/"));
 	} else if (errno != EPERM) {
 		err(errno, "Can't change root directory to %s at %s()", *dev_path, __func__);
 	}
+#endif
 }
 
 unsigned int get_block_order(const char *path)
 {
-#if __APPLE__ && __MACH__
+#if defined(_WIN32)
+	unsigned int block_size = 1U << win_sector_order(path);
+#elif __APPLE__ && __MACH__
 	struct statfs fs;
 	unsigned int block_size;
 
@@ -66,6 +74,9 @@ unsigned int get_block_order(const char *path)
 
 uint64_t get_free_blocks(const char *path)
 {
+#if defined(_WIN32)
+	return win_free_bytes(path) >> win_sector_order(path);
+#else
 #if __APPLE__ && __MACH__
 	struct statfs fs;
 
@@ -80,6 +91,7 @@ uint64_t get_free_blocks(const char *path)
 	 * unprivileged users.
 	 */
 	return geteuid() != 0 ? fs.f_bavail : fs.f_bfree;
+#endif	/* _WIN32 */
 }
 
 int is_my_file(const char *filename)

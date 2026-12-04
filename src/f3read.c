@@ -22,6 +22,10 @@
 #include "libutils.h"
 #include "libfile.h"
 #include "libflow.h"
+#include "libfileio.h"
+#include "libmr.h"
+#include "libspeed.h"
+#include "libstop.h"
 #include "version.h"
 
 /* Argp's global variables. */
@@ -38,10 +42,11 @@ static struct argp_option options[] = {
 		"First NUM.h2w file to be read",			1},
 	{"end-at",		'e',	"NUM",		0,
 		"Last NUM.h2w file to be read",				0},
-	{"max-read-rate",	'r',	"KB/s",		0,
+	{"max-read-rate",	'r',	"KiB/s",		0,
 		"Maximum read rate",					0},
 	{"show-progress",	'p',	"NUM",		0,
 		"Show progress if NUM is not zero",			0},
+	MR_ARGP_OPTIONS,
 	{ 0 }
 };
 
@@ -50,6 +55,8 @@ struct args {
 	uint64_t    end_at;
 	uint64_t    max_read_rate;
 	int	    show_progress;
+	bool	    machine_readable;
+	bool	    stop_from_stdin;
 	const char  *dev_path;
 };
 
@@ -79,12 +86,20 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_read_rate = ll;
 		break;
 
 	case 'p':
 		args->show_progress = !!arg_to_ll_bytes(state, arg);
+		break;
+
+	case MR_OPT_MACHINE_READABLE:
+		args->machine_readable = true;
+		break;
+
+	case MR_OPT_STOP_FROM_STDIN:
+		args->stop_from_stdin = true;
 		break;
 
 	case ARGP_KEY_INIT:
@@ -151,7 +166,7 @@ static int read_all(int fd, char *buf, size_t *pbytes)
 	ssize_t rc;
 	size_t done = 0;
 	do {
-		rc = read(fd, buf + done, *pbytes - done);
+		rc = fio_read(fd, buf + done, *pbytes - done);
 		if (rc < 0) {
 			if (errno == EINTR)
 				continue;
@@ -169,20 +184,28 @@ out:
 	return rc;
 }
 
+/* Each read goes to @sp; checking the data doesn't count toward the speed. */
 static int check_chunk(struct flow *fw, struct dynamic_buffer *dbuf,
-	int fd, uint64_t *pexpected_offset, struct file_stats *stats,
-	size_t *ptot_bytes_read)
+	struct sampler *sp, int fd, uint64_t *pexpected_offset,
+	struct file_stats *stats, size_t *ptot_bytes_read)
 {
 	uint64_t chunk_size = get_rem_chunk_blocks(fw) <<
 		fw_get_block_order(fw);
 	size_t len = chunk_size;
-	char * const buf = dbuf_get_buf(dbuf, 0, &len);
+	char * const buf = dbuf_get_buf(dbuf, FIO_ALIGN_ORDER, &len);
 	size_t tot_bytes_read = 0;
 	int rc = 0;
 
+	/* Reads around the cache take whole blocks. */
+	len &= ~(size_t)(fw_get_block_size(fw) - 1);
+
 	while (chunk_size > 0) {
 		size_t bytes_read = MIN(chunk_size, len);
+		const uint64_t t0_ms = mr_now_ms();
+
 		rc = read_all(fd, buf, &bytes_read);
+		if (bytes_read > 0)
+			sampler_add(sp, t0_ms, mr_now_ms(), bytes_read);
 		tot_bytes_read += bytes_read;
 
 		if (bytes_read == 0)
@@ -209,8 +232,10 @@ static inline void print_status(const struct file_stats *stats)
 		stats->secs.overwritten);
 }
 
-static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
-	const char *path, uint64_t number, struct file_stats *stats)
+/* Return true when stopped by the user. */
+static bool validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
+	struct sampler *sp, const char *path, uint64_t number,
+	struct file_stats *stats)
 {
 	const unsigned int block_size = fw_get_block_size(fw);
 	const unsigned int block_order = fw_get_block_order(fw);
@@ -224,6 +249,7 @@ static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	int fd, saved_errno;
 	uint64_t expected_offset;
 	struct timespec file_t1, file_t2;
+	bool stopped = false;
 
 	zero_fstats(stats);
 
@@ -231,34 +257,15 @@ static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	assert(full_fn);
 	printf("Validating file %s ... ", filename);
 	fflush(stdout);
-#ifdef __CYGWIN__
-	/* We don't need write access, but some kernels require that
-	 * the file descriptor passed to fdatasync(2) to be writable.
-	 */
-	fd = open(full_fn, O_RDWR);
-#else
-	fd = open(full_fn, O_RDONLY);
-#endif
-	if (fd < 0)
-		err(errno, "Can't open file %s", full_fn);
+	mr_break_line();
+	fd = fio_open_read(full_fn);
+	if (fd < 0) {
+		const int open_errno = errno;
 
-	/* If the kernel follows our advice, f3read won't ever read from cache
-	 * even when testing small memory cards without a remount, and
-	 * we should have a better reading-speed measurement.
-	 */
-	if (fdatasync(fd) < 0) {
-		int saved_errno = errno;
-		/* The issue https://github.com/AltraMayor/f3/issues/211
-		 * motivated the warning below.
-		 */
-		printf("\nWARNING:\nThe operating system returned errno=%i for fdatasync(): %s\nThis error is unexpected and you may find more information on the log of the kernel (e.g. command dmesg(1) on Linux).\n\n",
-			saved_errno, strerror(saved_errno));
-		exit(saved_errno);
+		if (open_errno == ENODEV)
+			mr_error_errno(open_errno);
+		err(open_errno, "Can't open file %s", full_fn);
 	}
-	assert(!posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED));
-
-	/* Help the kernel to help us. */
-	assert(!posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL));
 
 	saved_errno = 0;
 	expected_offset = number << GIGABYTE_ORDER;
@@ -267,7 +274,15 @@ static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	while (true) {
 		size_t bytes_read;
 		struct fw_measurement m;
-		int rc = check_chunk(fw, dbuf, fd, &expected_offset, stats,
+		int rc;
+
+		/* Stop between chunks. */
+		if (stop_requested()) {
+			stopped = true;
+			break;
+		}
+
+		rc = check_chunk(fw, dbuf, sp, fd, &expected_offset, stats,
 			&bytes_read);
 		if (rc == 0 && bytes_read == 0) {
 			stats->read_all = true;
@@ -295,7 +310,9 @@ static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
 	assert(!clock_gettime(CLOCK_MONOTONIC, &file_t2));
 
 	print_status(stats);
-	if (!stats->read_all) {
+	if (stopped) {
+		printf(" - stopped");
+	} else if (!stats->read_all) {
 		assert(saved_errno != 0);
 		printf(" - NOT fully read due to \"%s\"",
 			strerror(saved_errno));
@@ -328,9 +345,12 @@ static void validate_file(struct flow *fw, struct dynamic_buffer *dbuf,
 		}
 	}
 	printf("\n");
+	if (saved_errno == ENODEV)
+		mr_error_errno(saved_errno);
 
 	close(fd);
 	free(full_fn);
+	return stopped;
 }
 
 static uint64_t get_total_blocks(const char *path, const uint64_t *files,
@@ -373,6 +393,8 @@ static int iterate_files(const char *path, const uint64_t *files,
 	uint64_t number = start_at;
 	struct flow fw;
 	struct dynamic_buffer dbuf;
+	struct sampler sp;
+	bool stopped = false;
 
 	UNUSED(end_at);
 
@@ -380,10 +402,17 @@ static int iterate_files(const char *path, const uint64_t *files,
 		max_read_rate, (GIGABYTE_SIZE >> block_order),
 		progress ? printf_flush_cb : dummy_cb, 0);
 	dbuf_init(&dbuf);
+	sampler_init(&sp, "read");
+	mr_event("step", "id=read index=1 count=1");
 
 	printf("                  SECTORS      ok/corrupted/changed/overwritten\n");
-	while (*files != (uint64_t)-1) {
+	while (*files != (uint64_t)-1 && !stopped) {
 		struct file_stats stats;
+
+		if (stop_requested()) {
+			stopped = true;
+			break;
+		}
 
 		or_missing_file = or_missing_file || (*files != number);
 		for (; number < *files; number++) {
@@ -396,7 +425,7 @@ static int iterate_files(const char *path, const uint64_t *files,
 		}
 		number++;
 
-		validate_file(&fw, &dbuf, path, *files, &stats);
+		stopped = validate_file(&fw, &dbuf, &sp, path, *files, &stats);
 		tot_stats.ok += stats.secs.ok;
 		tot_stats.bad += stats.secs.bad;
 		tot_stats.changed += stats.secs.changed;
@@ -405,8 +434,16 @@ static int iterate_files(const char *path, const uint64_t *files,
 		and_read_all = and_read_all && stats.read_all;
 		files++;
 	}
+	sampler_flush(&sp);
 	assert((tot_stats.ok + tot_stats.bad + tot_stats.changed +
 		tot_stats.overwritten) << SECTOR_ORDER == tot_size);
+
+	if (stopped) {
+		dbuf_free(&dbuf);
+		printf("Stopped by user.\n");
+		mr_event("stopped", "unrestored=0");
+		return F3_EXIT_STOPPED;
+	}
 
 	/* Notice that not reporting `missing' files after the last file
 	 * in @files is important since @end_at could be very large.
@@ -421,6 +458,11 @@ static int iterate_files(const char *path, const uint64_t *files,
 
 	/* Reading speed. */
 	print_avg_seq_speed(&fw, "read", true);
+	mr_event("result", "ok=%" PRIu64 " bad=%" PRIu64 " changed=%" PRIu64
+		" overwritten=%" PRIu64 " bytes=%" PRIu64 " rate=%" PRIu64
+		" complete=%d", tot_stats.ok, tot_stats.bad, tot_stats.changed,
+		tot_stats.overwritten, tot_size, fw_get_avg_rate(&fw),
+		and_read_all && !or_missing_file);
 
 	dbuf_free(&dbuf);
 	return !!(tot_stats.bad + tot_stats.changed + tot_stats.overwritten)
@@ -439,10 +481,19 @@ int main(int argc, char **argv)
 		.max_read_rate	= FW_MAX_PROCESS_RATE_NONE,
 		/* If stdout isn't a terminal, suppress progress. */
 		.show_progress	= isatty(STDOUT_FILENO),
+		.machine_readable = false,
+		.stop_from_stdin = false,
 	};
+
+	mr_init("f3read");
 
 	/* Read parameters. */
 	argp_parse(&argp, argc, argv, 0, NULL, &args);
+	if (args.machine_readable) {
+		mr_enable();
+		args.show_progress = 0;
+	}
+	stop_init(args.stop_from_stdin);
 	print_header(stdout, "read");
 
 	adjust_dev_path(&args.dev_path);
@@ -452,5 +503,5 @@ int main(int argc, char **argv)
 	ret = iterate_files(args.dev_path, files, args.start_at, args.end_at,
 		args.max_read_rate, args.show_progress);
 	free((void *)files);
-	return ret;
+	return mr_exit(ret);
 }

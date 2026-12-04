@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <assert.h>
+#include <errno.h>
 #include <string.h>
 #include <argp.h>
 #include <inttypes.h>
@@ -16,6 +17,14 @@
 #include "libutils.h"
 #include "libdevs.h"
 #include "libflow.h"
+#include "libmr.h"
+#include "libstop.h"
+
+/* Long-only keys of the hidden options for the tests. */
+enum {
+	OPT_DEBUG_FAIL_AFTER = 0x200,
+	OPT_DEBUG_FAIL_READ_AFTER,
+};
 
 /* Argp's global variables. */
 const char *argp_program_version = "F3 BREW " F3_STR_VERSION;
@@ -48,6 +57,10 @@ static struct argp_option options[] = {
 		"Force the cache to be strict",				0},
 	{"debug-keep-file",	'k',	NULL,		OPTION_HIDDEN,
 		"Don't remove file used for emulating the drive",	0},
+	{"debug-fail-after",	OPT_DEBUG_FAIL_AFTER,	"N",	OPTION_HIDDEN,
+		"Write number N fails as if the drive were unplugged",	0},
+	{"debug-fail-read-after", OPT_DEBUG_FAIL_READ_AFTER, "N", OPTION_HIDDEN,
+		"Read number N fails as if the drive were unplugged",	0},
 	{"reset-type",		's',	"TYPE",		0,
 		"Reset method to use during the probe",		2},
 	{"start-at",		'h',	"BLOCK",	0,
@@ -56,9 +69,9 @@ static struct argp_option options[] = {
 		"Where test ends; the default is the very last block",	0},
 	{"fix-cmd",		'x',	NULL,		0,
 		"Show how to call f3fix to fix the drive",	0},
-	{"max-read-rate",	'r',	"KB/s",		0,
+	{"max-read-rate",	'r',	"KiB/s",		0,
 		"Maximum read rate",					0},
-	{"max-write-rate",	'w',	"KB/s",		0,
+	{"max-write-rate",	'w',	"KiB/s",		0,
 		"Maximum write rate",					0},
 	{"show-progress",	'p',	"NUM",		0,
 		"Show progress if NUM is not zero",			0},
@@ -66,6 +79,7 @@ static struct argp_option options[] = {
 		"Do not write blocks",				0},
 	{"do-not-read",		'R',	NULL,		0,
 		"Do not read blocks",				0},
+	MR_ARGP_OPTIONS,
 	{ 0 }
 };
 
@@ -75,6 +89,8 @@ struct args {
 	/* Debugging options. */
 	bool		debug;
 	bool		keep_file;
+	uint64_t	fail_after;
+	uint64_t	fail_read_after;
 
 	/* Behavior options. */
 	enum reset_type	reset_type;
@@ -98,6 +114,10 @@ struct args {
 	long		max_read_rate;
 	long		max_write_rate;
 	int		show_progress;
+
+	/* Front ends. */
+	bool		machine_readable;
+	bool		stop_from_stdin;
 };
 
 static error_t parse_opt(int key, char *arg, struct argp_state *state)
@@ -166,6 +186,18 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		args->debug = true;
 		break;
 
+	case OPT_DEBUG_FAIL_AFTER:
+	case OPT_DEBUG_FAIL_READ_AFTER:
+		ll = arg_to_ll_bytes(state, arg);
+		if (ll <= 0)
+			argp_error(state, "N must be greater than zero");
+		if (key == OPT_DEBUG_FAIL_AFTER)
+			args->fail_after = ll;
+		else
+			args->fail_read_after = ll;
+		args->debug = true;
+		break;
+
 	case 's':
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll < 0 || ll >= RT_MAX)
@@ -195,7 +227,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_read_rate = ll;
 		break;
 
@@ -203,7 +235,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_write_rate = ll;
 		break;
 
@@ -221,6 +253,14 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 
 	case 'x':
 		args->fix_cmd = true;
+		break;
+
+	case MR_OPT_MACHINE_READABLE:
+		args->machine_readable = true;
+		break;
+
+	case MR_OPT_STOP_FROM_STDIN:
+		args->stop_from_stdin = true;
 		break;
 
 	case ARGP_KEY_INIT:
@@ -261,7 +301,62 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 
 static struct argp argp = {options, parse_opt, adoc, doc, NULL, NULL, NULL};
 
-static void write_blocks(struct device *dev, struct flow *fw,
+/* Steps of the machine-readable mode. */
+struct steps {
+	unsigned int	index;
+	unsigned int	count;
+};
+
+static void next_step(struct steps *steps, const char *id)
+{
+	steps->index++;
+	mr_event("step", "id=%s index=%u count=%u", id, steps->index,
+		steps->count);
+}
+
+/* After a stop, end the line that progress was on and say so. */
+static void report_stop(bool partial_line)
+{
+	if (partial_line && !mr_enabled())
+		printf("\n");
+	printf("Stopped by user.\n");
+	mr_event("stopped", "unrestored=0");
+}
+
+/* write_blocks() and read_blocks(): stopped by the user. */
+#define BREW_STOPPED	1
+
+/* The drive went away: end the line that progress was on, and say so
+ * once.
+ */
+static void report_gone(bool partial_line, int err)
+{
+	if (partial_line && !mr_enabled())
+		printf("\n");
+	printf("The drive stopped responding: %s\n", strerror(err));
+	mr_error_errno(err);
+}
+
+/* The reset failed with -err: Stop was pressed while it waited for the
+ * drive, another drive alike is plugged in, or the drive didn't come
+ * back. Return the exit code.
+ */
+static int reset_failed(int err)
+{
+	if (err == -ECANCELED || stop_requested()) {
+		report_stop(true);
+		return F3_EXIT_STOPPED;
+	}
+	printf("\nThe reset failed: %s\n", strerror(-err));
+	if (err == -EEXIST)
+		mr_event("error", "cause=same-drive errno=%d", -err);
+	else
+		mr_error_errno(-err);
+	return 1;
+}
+
+/* Return 0, BREW_STOPPED, or -ENODEV when the drive is gone. */
+static int write_blocks(struct device *dev, struct flow *fw,
 	uint64_t first_block, uint64_t last_block)
 {
 	const unsigned int block_size = dev_get_block_size(dev);
@@ -269,6 +364,7 @@ static void write_blocks(struct device *dev, struct flow *fw,
 	uint64_t offset = first_block << block_order;
 	uint64_t first_pos = first_block;
 	struct dynamic_buffer dbuf;
+	int ret = 0;
 
 	dbuf_init(&dbuf);
 
@@ -280,6 +376,13 @@ static void write_blocks(struct device *dev, struct flow *fw,
 		size_t buf_len = blocks_to_write << block_order;
 		char *buffer, *stamp_blk;
 		uint64_t pos, next_pos;
+		int rc;
+
+		/* Stop between blocks. */
+		if (stop_requested()) {
+			ret = BREW_STOPPED;
+			break;
+		}
 
 		buffer = dbuf_get_buf(&dbuf, block_order, &buf_len);
 		blocks_to_write = buf_len >> block_order;
@@ -293,7 +396,13 @@ static void write_blocks(struct device *dev, struct flow *fw,
 			offset += block_size;
 		}
 
-		if (dev_write_blocks(dev, buffer, first_pos, next_pos - 1)) {
+		rc = dev_write_blocks(dev, buffer, first_pos, next_pos - 1);
+		if (rc == -ENODEV) {
+			/* Every later write would fail too. */
+			clear_progress(fw);
+			ret = rc;
+			break;
+		} else if (rc) {
 			clear_progress(fw);
 			warn("Failed to write blocks from 0x%" PRIx64
 				" to 0x%" PRIx64, first_pos, next_pos - 1);
@@ -304,30 +413,43 @@ static void write_blocks(struct device *dev, struct flow *fw,
 	}
 	end_measurement(fw);
 	dbuf_free(&dbuf);
+	return ret;
 }
 
-/* XXX Properly handle return errors. */
-static void test_write_blocks(struct device *dev,
+/* Return 0, F3_EXIT_STOPPED when stopped by the user, or 1 when the drive
+ * is gone.
+ */
+static int test_write_blocks(struct device *dev,
 	uint64_t first_block, uint64_t last_block,
 	long max_write_rate, int show_progress)
 {
 	const unsigned int block_order = dev_get_block_order(dev);
 	const uint64_t total_blocks = last_block - first_block + 1;
 	struct flow fw;
+	int ret;
 
 	printf("Writing block%s from 0x%" PRIx64 " to 0x%" PRIx64 "... ",
 		first_block != last_block ? "s" : "", first_block, last_block);
 	fflush(stdout);
+	mr_break_line();
 
 	init_flow(&fw, block_order, total_blocks, max_write_rate,
 		FW_MAX_BLOCKS_PER_DELAY_NONE,
 		show_progress ? printf_flush_cb : dummy_cb, 0);
 
-	write_blocks(dev, &fw, first_block, last_block);
+	ret = write_blocks(dev, &fw, first_block, last_block);
+	if (ret == BREW_STOPPED) {
+		report_stop(true);
+		return F3_EXIT_STOPPED;
+	} else if (ret) {
+		report_gone(true, -ret);
+		return 1;
+	}
 
 	printf("Done\n");
 	print_avg_seq_speed(&fw, "write", false);
 	printf("\n");
+	return 0;
 }
 
 struct block_range {
@@ -422,7 +544,8 @@ static void validate_block(struct flow *fw, uint64_t block,
 	}
 }
 
-static void read_blocks(struct device *dev, struct flow *fw,
+/* Return 0, BREW_STOPPED, or -ENODEV when the drive is gone. */
+static int read_blocks(struct device *dev, struct flow *fw,
 	uint64_t first_block, uint64_t last_block, struct block_stats *stats,
 	struct block_range *good_range)
 {
@@ -431,6 +554,7 @@ static void read_blocks(struct device *dev, struct flow *fw,
 	uint64_t first_pos = first_block;
 	struct block_range range = INIT_UNKNOWN_RANGE(block_order);
 	struct dynamic_buffer dbuf;
+	int ret = 0;
 
 	dbuf_init(&dbuf);
 
@@ -442,13 +566,26 @@ static void read_blocks(struct device *dev, struct flow *fw,
 		size_t buf_len = blocks_to_read << block_order;
 		char *buffer, *probe_blk;
 		uint64_t pos, next_pos;
+		int rc;
+
+		/* Stop between blocks. */
+		if (stop_requested()) {
+			ret = BREW_STOPPED;
+			break;
+		}
 
 		buffer = dbuf_get_buf(&dbuf, block_order, &buf_len);
 		blocks_to_read = buf_len >> block_order;
 		assert(blocks_to_read > 0);
 		next_pos = first_pos + blocks_to_read;
 
-		if (dev_read_blocks(dev, buffer, first_pos, next_pos - 1)) {
+		rc = dev_read_blocks(dev, buffer, first_pos, next_pos - 1);
+		if (rc == -ENODEV) {
+			/* Every later read would fail too. */
+			clear_progress(fw);
+			ret = rc;
+			break;
+		} else if (rc) {
 			clear_progress(fw);
 			warn("Failed to read blocks from 0x%" PRIx64
 				" to 0x%" PRIx64, first_pos, next_pos - 1);
@@ -467,12 +604,15 @@ static void read_blocks(struct device *dev, struct flow *fw,
 	end_measurement(fw);
 	dbuf_free(&dbuf);
 
-	if (range.state != bs_unknown) {
+	if (ret < 0) {
+		/* What was read is no result. */
+	} else if (range.state != bs_unknown) {
 		print_block_range(&range);
 		update_good_range(good_range, &range);
 	} else {
-		assert(first_block > last_block);
+		assert(ret == BREW_STOPPED || first_block > last_block);
 	}
+	return ret;
 }
 
 static void print_fix_cmd(const char *filename,
@@ -518,7 +658,24 @@ static void print_fix_cmd(const char *filename,
 		first_good_sector, last_good_sector, filename);
 }
 
-/* XXX Properly handle return errors. */
+static void report_result(const struct block_stats *stats,
+	const struct block_range *good_range)
+{
+	char good[64] = "";
+
+	/* The largest good range, if any. */
+	if (good_range->state == bs_good)
+		snprintf(good, sizeof(good), " first-good=%" PRIu64
+			" last-good=%" PRIu64, good_range->start_block,
+			good_range->end_block);
+	mr_event("result", "good=%" PRIu64 " bad=%" PRIu64 " changed=%" PRIu64
+		" overwritten=%" PRIu64 "%s", stats->ok, stats->bad,
+		stats->changed, stats->overwritten, good);
+}
+
+/* Return 0, 1 for bad blocks or when the drive is gone, or
+ * F3_EXIT_STOPPED when stopped by the user.
+ */
 static int test_read_blocks(struct device *dev,
 	uint64_t first_block, uint64_t last_block,
 	long max_read_rate, int show_progress, bool fix_cmd)
@@ -528,6 +685,7 @@ static int test_read_blocks(struct device *dev,
 	struct flow fw;
 	struct block_stats stats = { 0, 0, 0, 0 };
 	struct block_range good_range = INIT_UNKNOWN_RANGE(block_order);
+	int ret;
 
 	printf("Reading block%s from 0x%" PRIx64 " to 0x%" PRIx64 ":\n",
 		first_block != last_block ? "s" : "", first_block, last_block);
@@ -536,7 +694,15 @@ static int test_read_blocks(struct device *dev,
 		FW_MAX_BLOCKS_PER_DELAY_NONE,
 		show_progress ? printf_flush_cb : dummy_cb, 0);
 
-	read_blocks(dev, &fw, first_block, last_block, &stats, &good_range);
+	ret = read_blocks(dev, &fw, first_block, last_block, &stats,
+		&good_range);
+	if (ret == BREW_STOPPED) {
+		report_stop(false);
+		return F3_EXIT_STOPPED;
+	} else if (ret) {
+		report_gone(false, -ret);
+		return 1;
+	}
 
 	print_stats(&stats, block_order, "block");
 	print_avg_seq_speed(&fw, "read", false);
@@ -545,6 +711,7 @@ static int test_read_blocks(struct device *dev,
 	if (fix_cmd)
 		print_fix_cmd(dev_get_filename(dev), &good_range);
 
+	report_result(&stats, &good_range);
 	return !!(stats.bad + stats.changed + stats.overwritten);
 }
 
@@ -574,10 +741,18 @@ int main(int argc, char **argv)
 	struct device *dev;
 	unsigned int block_order;
 	uint64_t very_last_block;
+	struct steps steps = {0, 0};
 	int ret = 0;
+
+	mr_init("f3brew");
 
 	/* Read parameters. */
 	argp_parse(&argp, argc, argv, 0, NULL, &args);
+	if (args.machine_readable) {
+		mr_enable();
+		args.show_progress = 0;
+	}
+	stop_init(args.stop_from_stdin);
 	print_header(stdout, "brew");
 
 	dev = args.debug
@@ -587,7 +762,12 @@ int main(int argc, char **argv)
 		: create_block_device(args.filename, args.reset_type);
 	if (!dev) {
 		fprintf(stderr, "\nApplication cannot continue, finishing...\n");
-		exit(1);
+		return mr_exit(1);
+	}
+	if (args.fail_after || args.fail_read_after) {
+		dev = create_fault_device(dev, args.fail_after, 0,
+			args.fail_read_after, 0);
+		assert(dev);
 	}
 
 	block_order = dev_get_block_order(dev);
@@ -600,24 +780,44 @@ int main(int argc, char **argv)
 	if (args.last_block > very_last_block)
 		args.last_block = very_last_block;
 
-	if (args.test_write)
-		test_write_blocks(dev, args.first_block, args.last_block,
+	steps.count = args.test_write + (args.test_write && args.test_read) +
+		args.test_read;
+
+	if (args.test_write) {
+		next_step(&steps, "write");
+		ret = test_write_blocks(dev, args.first_block, args.last_block,
 			args.max_write_rate, args.show_progress);
+		if (ret) {
+			free_device(dev);
+			return mr_exit(ret);
+		}
+	}
 
 	if (args.test_write && args.test_read) {
 		const char *final_dev_filename;
+		int rc;
 
-		assert(!dev_reset(dev));
+		next_step(&steps, "reset");
+		/* A manual reset asks the user to unplug and replug the drive. */
+		if (!args.debug && args.reset_type == RT_MANUAL_USB)
+			mr_event("wait", "what=replug");
+		rc = dev_reset(dev);
+		if (rc) {
+			free_device(dev);
+			return mr_exit(reset_failed(rc));
+		}
 		final_dev_filename = dev_get_filename(dev);
 		if (strcmp(args.filename, final_dev_filename))
 			printf("\nWARNING: device `%s' moved to `%s' due to the reset\n\n",
 				args.filename, final_dev_filename);
 	}
 
-	if (args.test_read)
+	if (args.test_read) {
+		next_step(&steps, "read");
 		ret = test_read_blocks(dev, args.first_block, args.last_block,
 			args.max_read_rate, args.show_progress, args.fix_cmd);
+	}
 
 	free_device(dev);
-	return ret;
+	return mr_exit(ret);
 }

@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <argp.h>
 #include <stdbool.h>
 #include <assert.h>
@@ -15,6 +16,17 @@
 #include "libprobe.h"
 #include "libutils.h"
 #include "libdevs.h"
+#include "libmr.h"
+#include "libstop.h"
+
+/* Long-only keys of the hidden options for the restore tests. */
+enum {
+	OPT_DEBUG_FILL_CHECK = 0x200,
+	OPT_DEBUG_FAIL_AFTER,
+	OPT_DEBUG_STOP_AFTER,
+	OPT_DEBUG_STOP_IN_RESTORE,
+	OPT_DEBUG_IO_ERROR_FROM,
+};
 
 /* Argp's global variables. */
 const char *argp_program_version = "F3 Probe " F3_STR_VERSION;
@@ -46,6 +58,17 @@ static struct argp_option options[] = {
 		"Don't remove file used for emulating the drive",	0},
 	{"debug-unit-test",	'u',	NULL,		OPTION_HIDDEN,
 		"Run a unit test; it ignores all other debug options",	0},
+	{"debug-fill-check",	OPT_DEBUG_FILL_CHECK,	NULL,	OPTION_HIDDEN,
+		"Fill the emulated drive before probing, and check it after",
+		0},
+	{"debug-fail-after",	OPT_DEBUG_FAIL_AFTER,	"N",	OPTION_HIDDEN,
+		"Write number N fails as if the drive were unplugged",	0},
+	{"debug-stop-after",	OPT_DEBUG_STOP_AFTER,	"N",	OPTION_HIDDEN,
+		"Ask to stop after write number N",			0},
+	{"debug-stop-in-restore", OPT_DEBUG_STOP_IN_RESTORE, NULL, OPTION_HIDDEN,
+		"Ask to stop as the blocks are put back",		0},
+	{"debug-io-error-from",	OPT_DEBUG_IO_ERROR_FROM,	"N",	OPTION_HIDDEN,
+		"Write number N and every later one fail with EIO",	0},
 	{"destructive",		'n',	NULL,		0,
 		"Do not restore blocks of the device after probing it",	2},
 	{"min-memory",		'l',	NULL,		0,
@@ -56,10 +79,11 @@ static struct argp_option options[] = {
 		"Show detailed progress",		0},
 	{"show-progress",	'p',	"NUM",		0,
 		"Show progress if NUM is not zero",			0},
-	{"max-read-rate",	'r',	"KB/s",		0,
+	{"max-read-rate",	'r',	"KiB/s",		0,
 		"Maximum read rate",					0},
-	{"max-write-rate",	'w',	"KB/s",		0,
+	{"max-write-rate",	'w',	"KiB/s",		0,
 		"Maximum write rate",					0},
+	MR_ARGP_OPTIONS,
 	{ 0 }
 };
 
@@ -70,6 +94,15 @@ struct args {
 	bool		debug;
 	bool		unit_test;
 	bool		keep_file;
+	bool		fill_check;
+	uint64_t	fail_after;
+	uint64_t	stop_after;
+	uint64_t	io_error_from;
+	bool		stop_in_restore;
+
+	/* Front ends. */
+	bool		machine_readable;
+	bool		stop_from_stdin;
 
 	/* Behavior options. */
 	bool		save;
@@ -161,6 +194,39 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		args->unit_test = true;
 		break;
 
+	case OPT_DEBUG_FILL_CHECK:
+		args->fill_check = true;
+		args->debug = true;
+		break;
+
+	case OPT_DEBUG_FAIL_AFTER:
+	case OPT_DEBUG_STOP_AFTER:
+	case OPT_DEBUG_IO_ERROR_FROM:
+		ll = arg_to_ll_bytes(state, arg);
+		if (ll <= 0)
+			argp_error(state, "N must be greater than zero");
+		if (key == OPT_DEBUG_FAIL_AFTER)
+			args->fail_after = ll;
+		else if (key == OPT_DEBUG_STOP_AFTER)
+			args->stop_after = ll;
+		else
+			args->io_error_from = ll;
+		args->debug = true;
+		break;
+
+	case OPT_DEBUG_STOP_IN_RESTORE:
+		args->stop_in_restore = true;
+		args->debug = true;
+		break;
+
+	case MR_OPT_MACHINE_READABLE:
+		args->machine_readable = true;
+		break;
+
+	case MR_OPT_STOP_FROM_STDIN:
+		args->stop_from_stdin = true;
+		break;
+
 	case 'n':
 		args->save = false;
 		break;
@@ -185,7 +251,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_read_rate = ll;
 		break;
 
@@ -193,7 +259,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		ll = arg_to_ll_bytes(state, arg);
 		if (ll <= 0)
 			argp_error(state,
-				"KB/s must be greater than zero");
+				"KiB/s must be greater than zero");
 		args->max_write_rate = ll;
 		break;
 
@@ -300,7 +366,7 @@ static int unit_test(const char *filename)
 			item->cache_order, item->strict_cache, false);
 		assert(dev);
 		max_written_blocks = probe_max_written_blocks(dev);
-		assert(!probe_device(dev, &results, dummy_cb, false, 0, 0));
+		assert(!probe_device(dev, &results, dummy_cb, false, 0, 0, 3));
 		free_device(dev);
 		fake_type = dev_param_to_type(results.real_size_byte,
 			results.announced_size_byte, results.wrap,
@@ -396,15 +462,101 @@ static void report_ops(const char *op, uint64_t blocks, uint64_t time_ns)
 	printf("%10s: %s / %" PRIu64 " = %s\n", op, str1, blocks, str2);
 }
 
+#define FILL_CHECK_SALT	0xF3F111C4ECCULL
+
+/* --debug-fill-check: fill the real memory of the emulated drive @dev, or,
+ * with @check, return how many of its blocks changed.
+ */
+static uint64_t fill_check(struct device *dev, const struct args *args,
+	bool check)
+{
+	const unsigned int block_order = dev_get_block_order(dev);
+	const unsigned int block_size = dev_get_block_size(dev);
+	uint64_t real_byte = args->real_size_byte;
+	uint64_t n_blocks, pos, changed = 0;
+	char *expected, *found;
+
+	/* Addresses wrap at 2^wrap bytes. */
+	if (args->wrap < 64 && (1ULL << args->wrap) < real_byte)
+		real_byte = 1ULL << args->wrap;
+	n_blocks = real_byte >> block_order;
+
+	expected = malloc(2 * block_size);
+	assert(expected);
+	found = expected + block_size;
+	for (pos = 0; pos < n_blocks; pos++) {
+		fill_buffer_with_block(expected, block_order,
+			pos << block_order, FILL_CHECK_SALT);
+		if (!check)
+			assert(!dev_write_blocks(dev, expected, pos, pos));
+		else if (dev_read_blocks(dev, found, pos, pos) ||
+				memcmp(expected, found, block_size))
+			changed++;
+	}
+	free(expected);
+	return changed;
+}
+
+/* Put the saved blocks back; return how many below @usable_blocks
+ * couldn't be.
+ */
+static uint64_t put_blocks_back(struct device *sdev, uint64_t usable_blocks,
+	bool finished, bool stop_in_restore)
+{
+	uint64_t unrestored;
+	bool told;
+
+	mr_event("step", "id=restore index=4 count=4");
+	printf(finished ? "Probe finished, putting blocks back..."
+		: "Putting blocks back...");
+	fflush(stdout);
+
+	stop_hold("\nStill putting blocks back; please wait.");
+	if (stop_in_restore)
+		stop_request();
+	unrestored = sdev_restore(sdev, usable_blocks);
+	told = stop_hold(NULL);
+
+	/* The message of the hold ended the line. */
+	if (!told)
+		printf(" ");
+	if (unrestored == 0)
+		printf("Done\n");
+	else
+		printf("%" PRIu64 " block%s could not be put back.\n",
+			unrestored, unrestored != 1 ? "s" : "");
+	return unrestored;
+}
+
+static void report_result(const struct probe_results *results,
+	enum fake_type fake_type, uint64_t time_ns, uint64_t unrestored)
+{
+	char last_sec[48] = "";
+
+	if (fake_type != FKTY_GOOD && fake_type != FKTY_BAD)
+		snprintf(last_sec, sizeof(last_sec), " last-sec=%" PRIu64,
+			(results->real_size_byte >> SECTOR_ORDER) - 1);
+	mr_event("result", "verdict=%s usable=%" PRIu64 " announced=%" PRIu64
+		" module=%" PRIu64 " cache=%" PRIu64 " block=%u%s ms=%" PRIu64
+		" unrestored=%" PRIu64,
+		fake_type_to_name(fake_type), results->real_size_byte,
+		results->announced_size_byte, (uint64_t)1 << results->wrap,
+		results->cache_size_block << results->block_order,
+		1U << results->block_order, last_sec, time_ns / 1000000,
+		unrestored);
+}
+
 static int test_device(struct args *args)
 {
 	struct timespec t1, t2;
 	struct probe_results results;
-	struct device *dev, *pdev, *sdev;
+	struct device *dev, *edev, *pdev, *sdev;
 	enum fake_type fake_type;
 	uint64_t read_blocks, read_time_ns;
 	uint64_t write_blocks, write_time_ns;
 	uint64_t reset_count, reset_time_ns;
+	uint64_t unrestored = 0;
+	int rc;
 
 	dev = args->debug
 		? create_file_device(args->filename, args->real_size_byte,
@@ -414,6 +566,17 @@ static int test_device(struct args *args)
 	if (!dev) {
 		fprintf(stderr, "\nApplication cannot continue, finishing...\n");
 		exit(1);
+	}
+
+	/* The emulated drive, for --debug-fill-check. */
+	edev = dev;
+	if (args->fill_check)
+		fill_check(edev, args, false);
+
+	if (args->fail_after || args->stop_after || args->io_error_from) {
+		dev = create_fault_device(dev, args->fail_after,
+			args->stop_after, 0, args->io_error_from);
+		assert(dev);
 	}
 
 	if (args->time_ops) {
@@ -444,13 +607,10 @@ static int test_device(struct args *args)
 	printf("         it can take longer. Please be patient.\n\n");
 
 	assert(!clock_gettime(CLOCK_MONOTONIC, &t1));
-	/* XXX Have a better error handling to recover
-	 * the state of the drive.
-	 */
-	assert(!probe_device(dev, &results,
+	rc = probe_device(dev, &results,
 		args->verbose ? printf_flush_cb : dummy_cb,
 		args->show_progress,
-		args->max_read_rate, args->max_write_rate));
+		args->max_read_rate, args->max_write_rate, sdev ? 4 : 3);
 	assert(!clock_gettime(CLOCK_MONOTONIC, &t2));
 
 	if (args->verbose) {
@@ -458,29 +618,52 @@ static int test_device(struct args *args)
 		printf("\n");
 	}
 
-	/* Keep free_device() as close of probe_device() as possible to
-	 * make sure that the written blocks are recovered when
-	 * @args->save is true.
-	 */
 	if (args->time_ops)
 		perf_device_sample(pdev,
 			&read_blocks, &read_time_ns,
 			&write_blocks, &write_time_ns,
 			&reset_count, &reset_time_ns);
+
+	if (rc == PROBE_STOPPED)
+		printf("Stopped by user.\n");
+	else if (rc < 0)
+		printf("The drive stopped responding: %s\n", strerror(-rc));
+
+	/* Every ending puts the blocks back. Only a probe that finished
+	 * and found usable blocks knows which they are; otherwise, a damaged
+	 * drive or any other ending, every failure counts.
+	 */
 	if (sdev) {
-		uint64_t very_last_pos = results.real_size_byte >>
-			results.block_order;
-		printf("Probe finished, recovering blocks...");
-		fflush(stdout);
-		if (very_last_pos > 0) {
-			very_last_pos--;
-			sdev_recover(sdev, very_last_pos);
-		}
-		printf(" Done\n");
-		sdev_flush(sdev);
+		unrestored = put_blocks_back(sdev,
+			rc == 0 && results.real_size_byte
+			? results.real_size_byte >> results.block_order
+			: UINT64_MAX, rc == 0, args->stop_in_restore);
+	}
+
+	if (args->fill_check) {
+		const uint64_t mismatched = fill_check(edev, args, true);
+
+		mr_event("debug-check", "mismatched=%" PRIu64, mismatched);
+		if (!mr_enabled())
+			printf("Debug check: %" PRIu64 " blocks changed\n",
+				mismatched);
 	}
 
 	free_device(dev);
+
+	if (rc == PROBE_STOPPED) {
+		if (sdev && unrestored == 0)
+			printf("Every overwritten block was put back.\n");
+		mr_event("stopped", "unrestored=%" PRIu64, unrestored);
+		return F3_EXIT_STOPPED;
+	}
+	if (rc < 0) {
+		if (sdev)
+			mr_error_unrestored(-rc, unrestored);
+		else
+			mr_error_errno(-rc);
+		return 1;
+	}
 
 	if (args->save)
 		printf("\n");
@@ -558,6 +741,8 @@ static int test_device(struct args *args)
 		assert(reset_count == 0);
 	}
 
+	report_result(&results, fake_type, diff_timespec_ns(&t1, &t2),
+		unrestored);
 	return fake_type == FKTY_GOOD ? 0 : 100 + fake_type;
 }
 
@@ -568,6 +753,12 @@ int main(int argc, char **argv)
 		.debug		= false,
 		.unit_test	= false,
 		.keep_file	= false,
+		.fill_check	= false,
+		.fail_after	= 0,
+		.stop_after	= 0,
+		.stop_in_restore = false,
+		.machine_readable = false,
+		.stop_from_stdin = false,
 		.save		= true,
 		.min_mem	= false,
 		.time_ops	= false,
@@ -584,11 +775,18 @@ int main(int argc, char **argv)
 		.strict_cache	= false,
 	};
 
+	mr_init("f3probe");
+
 	/* Read parameters. */
 	argp_parse(&argp, argc, argv, 0, NULL, &args);
+	if (args.machine_readable) {
+		mr_enable();
+		args.show_progress = false;
+	}
+	stop_init(args.stop_from_stdin);
 	print_header(stdout, "probe");
 
 	if (args.unit_test)
 		return unit_test(args.filename);
-	return test_device(&args);
+	return mr_exit(test_device(&args));
 }

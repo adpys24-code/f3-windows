@@ -95,7 +95,22 @@ struct device *pdev_detach_and_free(struct device *dev);
 struct device *create_safe_device(struct device *dev, uint64_t max_blocks,
 	int min_memory);
 
-void sdev_recover(struct device *dev, uint64_t very_last_pos);
-void sdev_flush(struct device *dev);
+/* Write back every saved block, newest save first, so that the oldest copy
+ * of a block that other addresses alias lands last. Return how many blocks
+ * below @usable_blocks couldn't be written back, then forget the saved
+ * blocks. Freeing a safe device calls it with UINT64_MAX.
+ */
+uint64_t sdev_restore(struct device *dev, uint64_t usable_blocks);
+
+/* Debugging only: write number @fail_after_writes fails with ENODEV, as if
+ * the drive were unplugged, but later writes succeed; write number
+ * @stop_after_writes calls stop_request() once done; read number
+ * @fail_after_reads fails as the write does; from write number
+ * @eio_from_writes on, every write fails with EIO, as on a failing drive.
+ * 0 means never.
+ */
+struct device *create_fault_device(struct device *dev,
+	uint64_t fail_after_writes, uint64_t stop_after_writes,
+	uint64_t fail_after_reads, uint64_t eio_from_writes);
 
 #endif	/* HEADER_LIBDEVS_H */

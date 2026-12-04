@@ -10,18 +10,29 @@
 #include <inttypes.h>
 #include <errno.h>
 #include <err.h>
-#include <sys/ioctl.h>
 #include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+
+#ifdef _WIN32
+/* The block device for Windows is in win/blockdev.c. */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winioctl.h>
+#include <io.h>
+#else
+#include <sys/ioctl.h>
 #include <linux/fs.h>
 #include <linux/usbdevice_fs.h>
 #include <libudev.h>
+#endif
 
 #include "libutils.h"
 #include "libdevs.h"
+#include "libdevs_int.h"
+#include "libstop.h"
 
 static const char * const ftype_to_name[FKTY_MAX] = {
 	[FKTY_GOOD]		= "good",
@@ -85,19 +96,6 @@ enum fake_type dev_param_to_type(uint64_t real_size_byte,
 		return FKTY_CHAIN;
 	return FKTY_LIMBO;
 }
-
-struct device {
-	uint64_t	size_byte;
-	unsigned int	block_order;
-
-	int (*read_blocks)(struct device *dev, char *buf,
-		uint64_t first_pos, uint64_t last_pos);
-	int (*write_blocks)(struct device *dev, const char *buf,
-		uint64_t first_pos, uint64_t last_pos);
-	int (*reset)(struct device *dev);
-	void (*free)(struct device *dev);
-	const char *(*get_filename)(struct device *dev);
-};
 
 uint64_t dev_get_size_byte(const struct device *dev)
 {
@@ -309,6 +307,20 @@ static const char *fdev_get_filename(struct device *dev)
 	return dev_fdev(dev)->filename;
 }
 
+#ifdef _WIN32
+/* Emulated drives can be terabytes long.
+ * Sparse files avoid that Windows fills the holes with zeros on disk.
+ */
+static void make_file_sparse(int fd)
+{
+	HANDLE handle = (HANDLE)_get_osfhandle(fd);
+	DWORD bytes;
+	/* If it fails, the file only takes more space on disk. */
+	DeviceIoControl(handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0,
+		&bytes, NULL);
+}
+#endif
+
 struct device *create_file_device(const char *filename,
 	uint64_t real_size_byte, uint64_t fake_size_byte, int wrap,
 	unsigned int block_order, int cache_order, int strict_cache,
@@ -343,25 +355,44 @@ struct device *create_file_device(const char *filename,
 			goto cache;
 	}
 
+#ifdef _WIN32
+	/* Windows can't remove an open file, so flag _O_TEMPORARY asks
+	 * Windows to remove the file once it's closed, even after a crash.
+	 */
+	fdev->fd = open(filename, O_RDWR | O_CREAT | O_EXCL | _O_BINARY |
+		(keep_file ? 0 : _O_TEMPORARY), S_IRUSR | S_IWUSR);
+#else
 	fdev->fd = open(filename, O_RDWR | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+#endif
 	if (fdev->fd < 0) {
 		err(errno, "Can't create file `%s'", filename);
 		goto cache;
 	}
+#ifdef _WIN32
+	make_file_sparse(fdev->fd);
+#else
 	if (!keep_file) {
 		/* Unlinking the file now guarantees that it won't exist if
 		 * there is a crash.
 		 */
 		assert(!unlink(filename));
 	}
+#endif
 
 	if (!block_order) {
+#ifdef _WIN32
+		/* Windows doesn't report the preferred I/O size of files;
+		 * 4KB is the cluster size of NTFS.
+		 */
+		block_order = KILOBYTE_ORDER + 2;
+#else
 		struct stat fd_stat;
 		blksize_t block_size;
 		assert(!fstat(fdev->fd, &fd_stat));
 		block_size = fd_stat.st_blksize;
 		assert(is_power_of_2(block_size));
 		block_order = ilog2(block_size);
+#endif
 	}
 
 	if (!dev_param_valid(real_size_byte, fake_size_byte, wrap, block_order))
@@ -381,9 +412,10 @@ struct device *create_file_device(const char *filename,
 	return &fdev->dev;
 
 keep_file:
+	/* Close before unlinking because Windows can't remove open files. */
+	assert(!close(fdev->fd));
 	if (keep_file)
 		unlink(filename);
-	assert(!close(fdev->fd));
 cache:
 	free(fdev->cache_blocks);
 	free(fdev->cache_entries);
@@ -394,6 +426,8 @@ fdev:
 error:
 	return NULL;
 }
+
+#ifndef _WIN32
 
 struct block_device {
 	/* This must be the first field. See dev_bdev() for details. */
@@ -974,6 +1008,8 @@ error:
 	return NULL;
 }
 
+#endif	/* !_WIN32 */
+
 struct perf_device {
 	/* This must be the first field. See dev_pdev() for details. */
 	struct device		dev;
@@ -1248,28 +1284,6 @@ static int sdev_reset(struct device *dev)
 	return dev_reset(dev_sdev(dev)->shadow_dev);
 }
 
-static void sdev_carefully_recover(struct safe_device *sdev, char *buffer,
-		uint64_t first_pos, uint64_t last_pos)
-{
-	const int block_size = dev_get_block_size(sdev->shadow_dev);
-	uint64_t pos;
-	int rc = sdev->shadow_dev->write_blocks(sdev->shadow_dev,
-		buffer, first_pos, last_pos);
-	if (!rc)
-		return;
-
-	for (pos = first_pos; pos <= last_pos; pos++) {
-		int rc = sdev->shadow_dev->write_blocks(sdev->shadow_dev,
-			buffer, pos, pos);
-		if (rc) {
-			/* Do not abort, try to recover all bocks. */
-			warn("Failed to recover block 0x%" PRIx64
-				" due to a write error", pos);
-		}
-		buffer += block_size;
-	}
-}
-
 static uint64_t sdev_bitmap_length(struct device *dev)
 {
 	const int block_order = dev_get_block_order(dev);
@@ -1278,50 +1292,7 @@ static uint64_t sdev_bitmap_length(struct device *dev)
 	return (idx.quot + (idx.rem ? 1 : 0)) * sizeof(SDEV_BITMAP_WORD);
 }
 
-void sdev_recover(struct device *dev, uint64_t very_last_pos)
-{
-	struct safe_device *sdev = dev_sdev(dev);
-	const int block_order = dev_get_block_order(sdev->shadow_dev);
-	char *first_block = sdev->saved_blocks;
-	uint64_t i, first_pos, last_pos;
-	char *start_buf;
-	int has_seq;
-
-	has_seq = false;
-	for (i = 0; i < sdev->sb_n; i++) {
-		uint64_t pos = sdev->sb_positions[i];
-
-		if (!has_seq) {
-			if (pos > very_last_pos)
-				continue;
-
-			last_pos = first_pos = pos;
-			start_buf = first_block + (i << block_order);
-			has_seq = true;
-			continue;
-		}
-
-		if (pos <= very_last_pos && pos == last_pos + 1) {
-			last_pos++;
-			continue;
-		}
-
-		sdev_carefully_recover(sdev, start_buf, first_pos, last_pos);
-
-		has_seq = pos <= very_last_pos;
-		if (has_seq) {
-			last_pos = first_pos = pos;
-			start_buf = first_block + (i << block_order);
-		}
-	}
-
-	if (has_seq) {
-		sdev_carefully_recover(sdev, start_buf, first_pos, last_pos);
-		has_seq = false;
-	}
-}
-
-void sdev_flush(struct device *dev)
+static void sdev_flush(struct device *dev)
 {
 	struct safe_device *sdev = dev_sdev(dev);
 
@@ -1335,16 +1306,162 @@ void sdev_flush(struct device *dev)
 			sdev_bitmap_length(sdev->shadow_dev));
 }
 
+/* Write back the saved blocks at indexes [@first, @last], whose positions
+ * are consecutive. Return how many blocks below @usable_blocks failed.
+ */
+static uint64_t sdev_write_back(struct safe_device *sdev, uint64_t first,
+	uint64_t last, uint64_t usable_blocks)
+{
+	struct device *shadow = sdev->shadow_dev;
+	const unsigned int block_order = dev_get_block_order(shadow);
+	const char *buf = sdev->saved_blocks + (first << block_order);
+	const uint64_t first_pos = sdev->sb_positions[first];
+	const uint64_t last_pos = sdev->sb_positions[last];
+	uint64_t pos, failed = 0;
+
+	if (!shadow->write_blocks(shadow, buf, first_pos, last_pos))
+		return 0;
+
+	/* Block by block, so a bad block doesn't hold the others back. */
+	for (pos = first_pos; pos <= last_pos; pos++) {
+		if (shadow->write_blocks(shadow, buf, pos, pos) &&
+				pos < usable_blocks)
+			failed++;
+		buf += 1U << block_order;
+	}
+	return failed;
+}
+
+uint64_t sdev_restore(struct device *dev, uint64_t usable_blocks)
+{
+	struct safe_device *sdev = dev_sdev(dev);
+	const unsigned int block_order = dev_get_block_order(sdev->shadow_dev);
+	/* A write of saved blocks goes in one request only when none of its
+	 * blocks can alias another. The probe takes the first MiB as good,
+	 * so aliases are at least 1 MiB apart.
+	 */
+	const uint64_t max_run = MEGABYTE_SIZE >> block_order;
+	uint64_t end = sdev->sb_n, failed = 0;
+
+	assert(block_order <= MEGABYTE_ORDER);
+
+	/* Newest saves first: walk the saves backward in runs of
+	 * consecutive positions.
+	 */
+	while (end > 0) {
+		uint64_t start = end - 1;
+
+		while (start > 0 && end - start < max_run &&
+			sdev->sb_positions[start - 1] + 1 ==
+				sdev->sb_positions[start])
+			start--;
+		failed += sdev_write_back(sdev, start, end - 1, usable_blocks);
+		end = start;
+	}
+
+	sdev_flush(dev);
+	return failed;
+}
+
+struct fault_device {
+	/* This must be the first field. See dev_faultdev() for details. */
+	struct device	dev;
+
+	struct device	*shadow_dev;
+	uint64_t	writes;
+	uint64_t	fail_after_writes;
+	uint64_t	stop_after_writes;
+	uint64_t	reads;
+	uint64_t	fail_after_reads;
+	uint64_t	eio_from_writes;
+};
+
+static inline struct fault_device *dev_faultdev(struct device *dev)
+{
+	return (struct fault_device *)dev;
+}
+
+static int faultdev_read_blocks(struct device *dev, char *buf,
+	uint64_t first_pos, uint64_t last_pos)
+{
+	struct fault_device *fdev = dev_faultdev(dev);
+
+	if (++fdev->reads == fdev->fail_after_reads)
+		return -ENODEV;
+	return fdev->shadow_dev->read_blocks(fdev->shadow_dev, buf,
+		first_pos, last_pos);
+}
+
+static int faultdev_write_blocks(struct device *dev, const char *buf,
+	uint64_t first_pos, uint64_t last_pos)
+{
+	struct fault_device *fdev = dev_faultdev(dev);
+	int rc;
+
+	fdev->writes++;
+	if (fdev->writes == fdev->fail_after_writes)
+		return -ENODEV;
+	if (fdev->eio_from_writes && fdev->writes >= fdev->eio_from_writes)
+		return -EIO;
+	rc = fdev->shadow_dev->write_blocks(fdev->shadow_dev, buf,
+		first_pos, last_pos);
+	if (fdev->writes == fdev->stop_after_writes)
+		stop_request();
+	return rc;
+}
+
+static int faultdev_reset(struct device *dev)
+{
+	return dev_reset(dev_faultdev(dev)->shadow_dev);
+}
+
+static void faultdev_free(struct device *dev)
+{
+	free_device(dev_faultdev(dev)->shadow_dev);
+}
+
+static const char *faultdev_get_filename(struct device *dev)
+{
+	return dev_get_filename(dev_faultdev(dev)->shadow_dev);
+}
+
+struct device *create_fault_device(struct device *dev,
+	uint64_t fail_after_writes, uint64_t stop_after_writes,
+	uint64_t fail_after_reads, uint64_t eio_from_writes)
+{
+	struct fault_device *fdev = malloc(sizeof(*fdev));
+
+	if (!fdev)
+		return NULL;
+
+	fdev->shadow_dev = dev;
+	fdev->writes = 0;
+	fdev->fail_after_writes = fail_after_writes;
+	fdev->stop_after_writes = stop_after_writes;
+	fdev->reads = 0;
+	fdev->fail_after_reads = fail_after_reads;
+	fdev->eio_from_writes = eio_from_writes;
+
+	fdev->dev.size_byte = dev->size_byte;
+	fdev->dev.block_order = dev->block_order;
+	fdev->dev.read_blocks = faultdev_read_blocks;
+	fdev->dev.write_blocks = faultdev_write_blocks;
+	fdev->dev.reset = faultdev_reset;
+	fdev->dev.free = faultdev_free;
+	fdev->dev.get_filename = faultdev_get_filename;
+
+	return &fdev->dev;
+}
+
 static void sdev_free(struct device *dev)
 {
 	struct safe_device *sdev = dev_sdev(dev);
 
-	sdev_recover(dev, UINT_LEAST64_MAX);
-	sdev_flush(dev);
+	sdev_restore(dev, UINT64_MAX);
 
 	free(sdev->sb_bitmap);
 	free(sdev->sb_positions);
-	free(sdev->saved_blocks);
+	f3_aligned_free(sdev->saved_blocks);
 	free_device(sdev->shadow_dev);
 }
 
@@ -1366,7 +1483,7 @@ struct device *create_safe_device(struct device *dev, uint64_t max_blocks,
 		goto error;
 
 	length = max_blocks << block_order;
-	sdev->saved_blocks = aligned_alloc(block_size, length);
+	sdev->saved_blocks = f3_aligned_alloc(block_size, length);
 	if (!sdev->saved_blocks)
 		goto sdev;
 
@@ -1401,7 +1518,7 @@ struct device *create_safe_device(struct device *dev, uint64_t max_blocks,
 offsets:
 	free(sdev->sb_positions);
 saved_blocks:
-	free(sdev->saved_blocks);
+	f3_aligned_free(sdev->saved_blocks);
 sdev:
 	free(sdev);
 error:

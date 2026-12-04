@@ -42,6 +42,8 @@ struct flow {
 	enum {FW_INC, FW_DEC, FW_SEARCH, FW_STEADY} state;
 	/* Number of characters to erase before printing out progress. */
 	unsigned int	erase;
+	/* Send progress events in machine-readable mode? */
+	bool		mr_progress;
 
 	/*
 	 * Initialized while measuring
@@ -110,11 +112,31 @@ static inline void fw_set_indent(struct flow *fw, unsigned int indent)
 	fw->indent = indent;
 }
 
+/* Progress events are on by default; turn them off for flows whose
+ * totals mean little to a front end.
+ */
+static inline void fw_set_mr_progress(struct flow *fw, bool on)
+{
+	fw->mr_progress = on;
+}
+
 static inline void fw_get_measurements(const struct flow *fw,
 	uint64_t *blocks, uint64_t *time_ns)
 {
 	*blocks = fw_get_total_processed_blocks(fw);
 	*time_ns = fw->measured_time_ns + fw->acc_delay_ns;
+}
+
+/* Average speed so far in bytes per second; 0 before any time passed. */
+static inline uint64_t fw_get_avg_rate(const struct flow *fw)
+{
+	uint64_t blocks, time_ns;
+
+	fw_get_measurements(fw, &blocks, &time_ns);
+	return time_ns
+		? (uint64_t)(calc_avg_speed(fw->block_order, blocks, time_ns)
+			+ 0.5)
+		: 0;
 }
 
 uint64_t get_rem_chunk_blocks(const struct flow *fw);

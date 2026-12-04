@@ -7,19 +7,39 @@
 #include <assert.h>
 #include <time.h>	/* For time().		*/
 #include <inttypes.h>
+#include <errno.h>
 
 #include "libutils.h"
 #include "libflow.h"
 #include "libprobe.h"
+#include "libmr.h"
+#include "libstop.h"
+
+static inline bool is_dev_gone(int rc)
+{
+	return rc == ENODEV || rc == -ENODEV;
+}
+
+struct rdwr_info;
+static bool io_stop(struct rdwr_info *rwi);
+static void io_failed(struct rdwr_info *rwi, int rc);
 
 static int _write_blocks(struct device *dev, const char *buf,
-	uint64_t first_pos, uint64_t last_pos, struct flow *fw,
-	progress_cb cb, unsigned int indent)
+	uint64_t first_pos, uint64_t last_pos, struct rdwr_info *rwi,
+	struct flow *fw, progress_cb cb, unsigned int indent)
 {
-	if (dev_write_blocks(dev, buf, first_pos, last_pos) &&
-			dev_write_blocks(dev, buf, first_pos, last_pos)) {
+	int rc;
+
+	if (io_stop(rwi))
+		return true;
+	rc = dev_write_blocks(dev, buf, first_pos, last_pos);
+	/* Try once more, unless the drive is gone. */
+	if (rc && !is_dev_gone(rc))
+		rc = dev_write_blocks(dev, buf, first_pos, last_pos);
+	if (rc) {
+		io_failed(rwi, rc);
 		clear_progress(fw);
-		cb(indent, "I/O ERROR: Write error at block%s [%" PRIu64 ", %\" PRIu64 \"]!\n",
+		cb(indent, "I/O ERROR: Write error at block%s [%" PRIu64 ", %" PRIu64 "]!\n",
 			first_pos != last_pos ? "s" : "", first_pos, last_pos);
 		return true;
 	}
@@ -49,7 +69,34 @@ struct rdwr_info {
 	struct flow randw_fw;
 
 	struct flow randr_fw;
+
+	/* Number of steps for the step events. */
+	unsigned int n_steps;
+	/* Why the probe ended early. */
+	bool stopped;
+	bool dev_gone;
 };
+
+/* Stop between I/O requests. */
+static bool io_stop(struct rdwr_info *rwi)
+{
+	if (!stop_requested())
+		return false;
+	rwi->stopped = true;
+	return true;
+}
+
+static void io_failed(struct rdwr_info *rwi, int rc)
+{
+	if (is_dev_gone(rc))
+		rwi->dev_gone = true;
+}
+
+static void probe_step(const struct rdwr_info *rwi, const char *id,
+	unsigned int index)
+{
+	mr_event("step", "id=%s index=%u count=%u", id, index, rwi->n_steps);
+}
 
 static int write_random_blocks(struct device *dev, const uint64_t pos[],
 	uint32_t n_pos, struct rdwr_info *rwi, progress_cb cb,
@@ -74,8 +121,8 @@ static int write_random_blocks(struct device *dev, const uint64_t pos[],
 	for (i = 0; i < n_pos; i++) {
 		fill_buffer_with_block(buffer, block_order,
 			pos[i] << block_order, rwi->salt);
-		if (_write_blocks(dev, buffer, pos[i], pos[i], &rwi->randw_fw,
-				cb, indent))
+		if (_write_blocks(dev, buffer, pos[i], pos[i], rwi,
+				&rwi->randw_fw, cb, indent))
 			return true;
 		measure(&rwi->randw_fw, 1, NULL);
 	}
@@ -122,7 +169,7 @@ static int write_blocks(struct device *dev,
 		}
 
 		if (_write_blocks(dev, buffer, first_pos, next_pos - 1,
-				&rwi->seqw_fw, cb, indent))
+				rwi, &rwi->seqw_fw, cb, indent))
 			return true;
 
 		measure(&rwi->seqw_fw, blocks_to_write, NULL);
@@ -143,10 +190,19 @@ static int overwhelm_cache(struct device *dev,
 }
 
 static int read_block(struct device *dev, char *buf, uint64_t pos,
-	struct flow *fw, progress_cb cb, unsigned int indent)
+	struct rdwr_info *rwi, struct flow *fw, progress_cb cb,
+	unsigned int indent)
 {
-	if (dev_read_blocks(dev, buf, pos, pos) &&
-		dev_read_blocks(dev, buf, pos, pos)) {
+	int rc;
+
+	if (io_stop(rwi))
+		return true;
+	rc = dev_read_blocks(dev, buf, pos, pos);
+	/* Try once more, unless the drive is gone. */
+	if (rc && !is_dev_gone(rc))
+		rc = dev_read_blocks(dev, buf, pos, pos);
+	if (rc) {
+		io_failed(rwi, rc);
 		clear_progress(fw);
 		cb(indent, "I/O ERROR: Read error at block %" PRIu64 "!\n",
 			pos);
@@ -225,8 +281,8 @@ static int find_first_x_block(struct device *dev,
 		uint64_t found_offset;
 		enum block_state bs;
 
-		if (read_block(dev, probe_blk, x_blocks[i].pos, &rwi->randr_fw,
-				cb, indent))
+		if (read_block(dev, probe_blk, x_blocks[i].pos, rwi,
+				&rwi->randr_fw, cb, indent))
 			return true;
 		bs = validate_buffer_with_block(probe_blk, block_order,
 			x_blocks[i].expected_offset, &found_offset, rwi->salt);
@@ -309,6 +365,18 @@ static int find_first_bad_block(struct device *dev, const uint64_t pos[],
 
 static inline uint64_t uint64_rand(void)
 {
+#if RAND_MAX < 0x7FFFFFFF
+	/* On Windows, rand() only has 15 bits (i.e. RAND_MAX is 0x7FFF),
+	 * so the expression in the #else branch would leave most bits
+	 * zeroed, and the samples of a range would cluster in a small part
+	 * of the range. Combine enough calls to fill all 64 bits instead.
+	 */
+	uint64_t r = 0;
+	unsigned int bits;
+	for (bits = 0; bits < 64; bits += 15)
+		r = (r << 15) ^ (uint64_t)rand();
+	return r;
+#else
 	/* Use exclusive OR to avoid correlation between the two random
 	 * numbers. For the lower 32 bits, the zeros from the left shift make
 	 * the exclusive OR equivalent to OR. For each bit pair in the higher
@@ -320,6 +388,7 @@ static inline uint64_t uint64_rand(void)
 	 * a bias towards higher values.
 	 */
 	return ((uint64_t)rand() << 32) ^ rand();
+#endif
 }
 
 static uint64_t uint64_rand_range(uint64_t a, uint64_t b)
@@ -526,6 +595,7 @@ static int sampling_probe(struct device *dev,
 
 	assert(SAMPLING_MAX >= SAMPLING_MIN);
 	cb(indent, "## Sampling\n");
+	probe_step(rwi, "sampling", 3);
 
 	while (*pright_pos > left_pos + n_samples + 1) {
 		if (find_a_bad_block(dev, n_samples, left_pos, pright_pos,
@@ -576,6 +646,7 @@ static int find_cache_size(struct device *dev, const uint64_t left_pos,
 	uint64_t first_pos = *pright_pos;
 
 	cb(indent, "## Find cache size\n");
+	probe_step(rwi, "cache", 1);
 
 	assert(write_target > 0);
 	assert(write_target < final_write_target);
@@ -670,6 +741,7 @@ static int find_wrap(struct device *dev,
 	struct x_block_found xbf;
 
 	cb(indent, "## Find module\n");
+	probe_step(rwi, "module", 2);
 
 	/*
 	 *	Basis
@@ -844,7 +916,7 @@ void report_probed_cache(unsigned int indent, progress_cb cb,
 
 int probe_device(struct device *dev, struct probe_results *results,
 	progress_cb cb, int show_progress,
-	long max_read_rate, long max_write_rate)
+	long max_read_rate, long max_write_rate, unsigned int n_steps)
 {
 	const uint64_t dev_size_byte = dev_get_size_byte(dev);
 	const unsigned int block_order = dev_get_block_order(dev);
@@ -863,6 +935,15 @@ int probe_device(struct device *dev, struct probe_results *results,
 		FW_MAX_BLOCKS_PER_DELAY_NONE, fw_cb, 0);
 	init_flow(&rwi.randr_fw, block_order, 0, max_read_rate,
 		FW_MAX_BLOCKS_PER_DELAY_NONE, fw_cb, 0);
+	/* Their totals grow as the probe goes, so their progress would
+	 * mislead a front end; it gets the steps instead.
+	 */
+	fw_set_mr_progress(&rwi.seqw_fw, false);
+	fw_set_mr_progress(&rwi.randw_fw, false);
+	fw_set_mr_progress(&rwi.randr_fw, false);
+	rwi.n_steps = n_steps;
+	rwi.stopped = false;
+	rwi.dev_gone = false;
 
 	/* @left_pos must point to a good block.
 	 * We just point to the last block of the first 1MB of the card
@@ -935,8 +1016,11 @@ bad:
 
 out:
 	dbuf_free(&rwi.seqw_dbuf);
-	report_probed_size(0, cb, "=> Usable size:",
-		results->real_size_byte, block_order);
+	if (rwi.stopped || rwi.dev_gone)
+		cb(0, "=> Probe interrupted\n");
+	else
+		report_probed_size(0, cb, "=> Usable size:",
+			results->real_size_byte, block_order);
 	cb(0, "# I/O average speeds\n");
 	fw_get_measurements(&rwi.seqw_fw, &results->seqw_blocks,
 		&results->seqw_time_ns);
@@ -956,5 +1040,9 @@ out:
 	results->announced_size_byte = dev_size_byte;
 	results->cache_size_block = rwi.cache_size_block;
 	results->block_order = block_order;
-	return false;
+	if (rwi.stopped)
+		return PROBE_STOPPED;
+	if (rwi.dev_gone)
+		return -ENODEV;
+	return 0;
 }
