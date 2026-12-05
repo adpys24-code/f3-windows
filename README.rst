@@ -6,6 +6,10 @@ holds what its label says, and how fast it is.  This is a native Windows
 port of `F3 <https://github.com/AltraMayor/f3>`__: an app, and the
 command-line tools.
 
+.. image:: doc/f3-windows-app.png
+   :alt: The app after Check capacity found that a 64 GB drive holds only
+         7.6 GB
+
 Download
 --------
 
